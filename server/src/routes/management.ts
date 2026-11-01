@@ -843,9 +843,9 @@ router.get('/receipts', isAuthenticated, (req, res) => {
         if (user.role === 'CLIENT') {
             receipts = db.prepare(`
                 SELECT r.id, r.created_at, c.name as customer_name, c.id as customer_id, c.prefix, r.amount_final, r.total_mrp, r.payment_method, r.referred_by, r.num_tests,
-                       u.alias as user_alias, u.username as username, r.acting_as_client_id, r.created_by_user_id,
+                       u.alias as user_alias, u.username as username, u.role as user_role, r.acting_as_client_id, r.created_by_user_id,
                        cl.alias as client_alias, cl.username as client_username,
-                       (SELECT amount_deducted FROM transactions WHERE receipt_id = r.id AND type = 'RECEIPT_DEDUCTION') AS b2b_cost
+                       COALESCE(r.b2b_cost, (SELECT amount_deducted FROM transactions WHERE receipt_id = r.id AND type = 'RECEIPT_DEDUCTION'), 0) AS b2b_cost
                 FROM receipts r 
                 JOIN customers c ON r.customer_id = c.id 
                 JOIN users u ON r.created_by_user_id = u.id 
@@ -856,9 +856,9 @@ router.get('/receipts', isAuthenticated, (req, res) => {
         } else {
             receipts = db.prepare(`
                 SELECT r.id, r.created_at, c.name as customer_name, c.id as customer_id, c.prefix, r.amount_final, r.total_mrp, r.payment_method, r.referred_by, r.num_tests,
-                       u.alias as user_alias, u.username as username, r.acting_as_client_id, r.created_by_user_id,
+                       u.alias as user_alias, u.username as username, u.role as user_role, r.acting_as_client_id, r.created_by_user_id,
                        cl.alias as client_alias, cl.username as client_username,
-                       (SELECT amount_deducted FROM transactions WHERE receipt_id = r.id AND type = 'RECEIPT_DEDUCTION') AS b2b_cost
+                       COALESCE(r.b2b_cost, (SELECT amount_deducted FROM transactions WHERE receipt_id = r.id AND type = 'RECEIPT_DEDUCTION'), 0) AS b2b_cost
                 FROM receipts r 
                 JOIN customers c ON r.customer_id = c.id 
                 JOIN users u ON r.created_by_user_id = u.id 
@@ -872,6 +872,7 @@ router.get('/receipts', isAuthenticated, (req, res) => {
                 const clientName = r.client_alias || r.client_username;
                 creator = `${clientName} [M.ENTRY BY - ${creator}]`;
             }
+            const isClient = Boolean(r.acting_as_client_id != null || r.user_role === 'CLIENT' || (r.b2b_cost != null && r.b2b_cost > 0));
 
             // Resolve Associated Lab Info dynamically using 3-step prioritized query
             let labInfo = db.prepare(`
@@ -929,6 +930,7 @@ router.get('/receipts', isAuthenticated, (req, res) => {
                 created_by_user: creator,
                 acting_as_client_id: r.acting_as_client_id || undefined,
                 created_by_user_id: r.created_by_user_id,
+                is_b2b: isClient,
                 referred_by: r.referred_by || 'Self',
                 num_tests: r.num_tests || 0,
                 lab_name: labInfo?.lab_name || 'N/A',

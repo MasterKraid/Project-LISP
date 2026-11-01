@@ -180,6 +180,7 @@ export interface Document {
     client_name?: string;
     acting_as_client_id?: number;
     created_by_user_id?: number;
+    is_b2b?: boolean;
     total_mrp?: number;
     amount_final?: number;
     b2b_cost?: number;

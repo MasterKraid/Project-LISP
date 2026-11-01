@@ -88,6 +88,9 @@ const ReceiptReport: React.FC = () => {
         loadData();
     }, []);
 
+    // Helper to identify B2B franchise receipts vs walk-in receipts
+    const isB2BReceipt = (r: Document) => Boolean(r.is_b2b || r.acting_as_client_id || (r.b2b_cost && r.b2b_cost > 0));
+
     // Filter logic
     const filteredReceipts = useMemo(() => {
         return receipts.filter(r => {
@@ -109,19 +112,21 @@ const ReceiptReport: React.FC = () => {
                 if (!matchesClient) return false;
             }
 
+            const isB2B = isB2BReceipt(r);
+
             // Type filter (B2B vs Walk-in)
             if (typeFilter === 'B2B') {
-                if (!r.acting_as_client_id) return false;
+                if (!isB2B) return false;
             } else if (typeFilter === 'WALK_IN') {
-                if (r.acting_as_client_id) return false;
+                if (isB2B) return false;
             }
 
             // Payment method filter
             if (paymentFilter) {
                 if (paymentFilter === 'B2B_WALLET') {
-                    if (!r.acting_as_client_id) return false;
+                    if (!isB2B) return false;
                 } else {
-                    if (r.acting_as_client_id) return false; // Non-B2B general payments
+                    if (isB2B) return false; // Non-B2B general payments
                     if (r.payment_method?.toUpperCase() !== paymentFilter) return false;
                 }
             }
@@ -175,7 +180,8 @@ const ReceiptReport: React.FC = () => {
             const mrp = r.total_mrp || amt;
             const b2b = r.b2b_cost || 0;
             const motherB2B = r.mother_b2b_cost || 0;
-            const profit = r.acting_as_client_id ? (b2b - motherB2B) : (amt - motherB2B);
+            const isB2B = isB2BReceipt(r);
+            const profit = isB2B ? (b2b - motherB2B) : (amt - motherB2B);
 
             if (!groups[dateStr]) {
                 groups[dateStr] = { amount: 0, mrp: 0, b2b: 0, profit: 0, count: 0 };
@@ -219,8 +225,9 @@ const ReceiptReport: React.FC = () => {
             if (!groups[cleanName]) {
                 groups[cleanName] = { mrp: 0, b2b: 0, patients: 0, amount: 0 };
             }
+            const isB2B = isB2BReceipt(r);
             groups[cleanName].mrp += mrp;
-            groups[cleanName].b2b += r.acting_as_client_id ? b2b : amt;
+            groups[cleanName].b2b += isB2B ? b2b : amt;
             groups[cleanName].patients += 1;
             groups[cleanName].amount += amt;
         });
@@ -250,12 +257,13 @@ const ReceiptReport: React.FC = () => {
                 const motherB2B = r.mother_b2b_cost || 0;
                 const amt = r.amount_final || parseFloat(r.display_amount.replace('₹', '').replace(/,/g, '')) || 0;
                 const mrp = r.total_mrp || amt;
-                const profit = r.acting_as_client_id ? (b2b - motherB2B) : (amt - motherB2B);
+                const isB2B = isB2BReceipt(r);
+                const profit = isB2B ? (b2b - motherB2B) : (amt - motherB2B);
 
                 if (!groups[monthKey]) {
                     groups[monthKey] = { b2b: 0, profit: 0, patients: 0, mrp: 0 };
                 }
-                groups[monthKey].b2b += r.acting_as_client_id ? b2b : amt;
+                groups[monthKey].b2b += isB2B ? b2b : amt;
                 groups[monthKey].mrp += mrp;
                 groups[monthKey].profit += profit;
                 groups[monthKey].patients += 1;
@@ -303,8 +311,9 @@ const ReceiptReport: React.FC = () => {
             if (!groups[cleanName]) {
                 groups[cleanName] = { mrp: 0, b2b: 0, patients: 0 };
             }
+            const isB2B = isB2BReceipt(r);
             groups[cleanName].mrp += mrp;
-            groups[cleanName].b2b += r.acting_as_client_id ? b2b : amt;
+            groups[cleanName].b2b += isB2B ? b2b : amt;
             groups[cleanName].patients += 1;
         });
 
@@ -350,7 +359,8 @@ const ReceiptReport: React.FC = () => {
             mrp += mVal;
             motherB2BTotal += motherB2B;
 
-            if (r.acting_as_client_id) {
+            const isB2B = isB2BReceipt(r);
+            if (isB2B) {
                 b2bSubmissions += bVal;
                 b2bPatientBillings += amt;
             } else {
@@ -855,7 +865,7 @@ const ReceiptReport: React.FC = () => {
                         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-4">
                             {/* B2B Client Selector */}
                             <div className="space-y-1.5 lg:col-span-2">
-                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">B2B Client / Operator</label>
+                                <label className="text-[10px] font-black text-slate-400 uppercase tracking-widest ml-1">B2B Client</label>
                                 <SearchableDropdown
                                     options={[
                                         { value: '', label: 'All Registered Clients' },
@@ -1351,18 +1361,20 @@ const ReceiptReport: React.FC = () => {
                                         <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest w-40">Customer ID</th>
                                         <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest">Operator / Context</th>
                                         <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest">Selected Laboratory</th>
-                                        <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right w-24">B2C Gross</th>
+                                        <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right w-24">MRP</th>
                                         <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right w-24">B2B Cost</th>
                                         <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right w-24">Mother Cost</th>
                                         <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right w-24">Profit Margin</th>
-                                        <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right w-24">Final Payable</th>
+                                        <th className="p-3 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right w-24">Patient Payable</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-slate-100 text-xs font-semibold text-slate-600">
                                     {filteredReceipts.length > 0 ? (
                                         filteredReceipts.map((r) => {
                                             const motherCost = r.mother_b2b_cost || 0;
-                                            const profit = r.acting_as_client_id ? ((r.b2b_cost || 0) - motherCost) : ((r.amount_final || 0) - motherCost);
+                                            const isB2B = isB2BReceipt(r);
+                                            const profit = isB2B ? ((r.b2b_cost || 0) - motherCost) : ((r.amount_final || 0) - motherCost);
+                                            const patientPayableVal = r.amount_final !== undefined ? r.amount_final : (parseFloat(r.display_amount.replace('₹', '').replace(/,/g, '')) || 0);
                                             return (
                                                 <tr 
                                                     key={r.id} 
@@ -1394,7 +1406,7 @@ const ReceiptReport: React.FC = () => {
                                                     <td className={`p-3 text-right font-black font-mono ${profit >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
                                                         ₹{profit.toFixed(0)}
                                                     </td>
-                                                    <td className="p-3 text-right font-bold text-slate-800 font-mono">{r.display_amount}</td>
+                                                    <td className="p-3 text-right font-bold text-slate-800 font-mono">₹{patientPayableVal.toFixed(0)}</td>
                                                 </tr>
                                             );
                                         })
@@ -1445,16 +1457,16 @@ const ReceiptReport: React.FC = () => {
                                 <span className="font-extrabold text-indigo-700 truncate block">{breakupReceipt.lab_name}</span>
                             </div>
                             <div>
-                                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Operator</span>
+                                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Client</span>
                                 <span className="font-extrabold text-slate-700 truncate block">{breakupReceipt.created_by_user}</span>
                             </div>
                             <div>
-                                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">B2C Gross / MRP</span>
+                                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">MRP</span>
                                 <span className="font-mono font-bold text-slate-800 block">₹{(breakupReceipt.total_mrp || 0).toFixed(0)}</span>
                             </div>
                             <div>
-                                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Net Payable</span>
-                                <span className="font-mono font-black text-indigo-600 block">{breakupReceipt.display_amount}</span>
+                                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">Patient Payable</span>
+                                <span className="font-mono font-black text-indigo-600 block">₹{(breakupReceipt.amount_final !== undefined ? breakupReceipt.amount_final : (parseFloat(breakupReceipt.display_amount.replace('₹', '').replace(/,/g, '')) || 0)).toFixed(0)}</span>
                             </div>
                         </div>
 
