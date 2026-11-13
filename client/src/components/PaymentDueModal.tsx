@@ -11,6 +11,7 @@ interface PaymentDueModalProps {
 
 const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, client, settings: propSettings }) => {
     const [copied, setCopied] = useState(false);
+    const [isSharing, setIsSharing] = useState(false);
     const [loadedSettings, setLoadedSettings] = useState<AdminSettings | null>(null);
     const [customAmount, setCustomAmount] = useState<string>('500');
 
@@ -49,6 +50,60 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
             setCopied(true);
             setTimeout(() => setCopied(false), 2000);
         }).catch(console.error);
+    };
+
+    const handleShareImage = async () => {
+        if (!qrUrl) return;
+        try {
+            setIsSharing(true);
+            const response = await fetch(qrUrl);
+            const blob = await response.blob();
+            const fileName = `UPI-QR-${clientName.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`;
+            const file = new File([blob], fileName, { type: 'image/png' });
+
+            if (navigator.canShare && navigator.canShare({ files: [file] })) {
+                await navigator.share({
+                    files: [file],
+                    title: `UPI Payment QR - ${orgName}`,
+                    text: `Payment QR Code for ${orgName} (₹${effectiveAmount.toFixed(2)}) - UPI: ${upiId}`
+                });
+            } else if (navigator.share) {
+                await navigator.share({
+                    title: `UPI Payment QR - ${orgName}`,
+                    text: `Payment QR Code for ${orgName} (₹${effectiveAmount.toFixed(2)}) - UPI: ${upiId}`,
+                    url: qrUrl
+                });
+            } else {
+                // Fallback: direct download of the image
+                const blobUrl = URL.createObjectURL(blob);
+                const downloadLink = document.createElement('a');
+                downloadLink.href = blobUrl;
+                downloadLink.download = fileName;
+                document.body.appendChild(downloadLink);
+                downloadLink.click();
+                document.body.removeChild(downloadLink);
+                URL.revokeObjectURL(blobUrl);
+            }
+        } catch (err: any) {
+            if (err && err.name === 'AbortError') {
+                console.log('User dismissed share dialog');
+            } else {
+                console.warn('Share failed, initiating direct download fallback:', err);
+                try {
+                    const downloadLink = document.createElement('a');
+                    downloadLink.href = qrUrl;
+                    downloadLink.download = `UPI-QR-${clientName.replace(/[^a-zA-Z0-9_-]/g, '_')}.png`;
+                    downloadLink.target = '_blank';
+                    document.body.appendChild(downloadLink);
+                    downloadLink.click();
+                    document.body.removeChild(downloadLink);
+                } catch (fallbackErr) {
+                    alert('Could not share QR image.');
+                }
+            }
+        } finally {
+            setIsSharing(false);
+        }
     };
 
     return (
@@ -158,18 +213,21 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                         </button>
                     </div>
 
-                    {/* Direct UPI pay button on mobile */}
+                    {/* Share QR Code & Close Actions */}
                     <div className="flex flex-col sm:flex-row gap-2 pt-2">
-                        <a
-                            href={upiUri}
-                            className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all"
-                        >
-                            <i className="fa-solid fa-mobile-screen-button"></i>
-                            <span>Pay in UPI App</span>
-                        </a>
                         <button
+                            type="button"
+                            onClick={handleShareImage}
+                            disabled={!qrUrl || isSharing}
+                            className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                        >
+                            <i className={`fa-solid ${isSharing ? 'fa-spinner fa-spin' : 'fa-share-nodes'}`}></i>
+                            <span>{isSharing ? 'Preparing...' : 'Share QR Code'}</span>
+                        </button>
+                        <button
+                            type="button"
                             onClick={onClose}
-                            className="py-2.5 px-5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-all"
+                            className="py-2.5 px-5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-all cursor-pointer"
                         >
                             Done
                         </button>
