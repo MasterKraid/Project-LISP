@@ -97,23 +97,23 @@ const ClientAnalysis: React.FC = () => {
     if (trend.length === 0) return { pct: 0, hasData: false, currentVal: 0, priorVal: 0, priorMonthName: '' };
     const currentIdx = trend.length - 1;
     const currentVal = trend[currentIdx]?.spend || 0;
-    
+
     let priorIdx = 0;
     if (monthsCount !== 'lifetime') {
       priorIdx = currentIdx - monthsCount;
     }
-    
+
     if (priorIdx < 0 || priorIdx >= trend.length) {
       return { pct: 0, hasData: false, currentVal, priorVal: 0, priorMonthName: '' };
     }
-    
+
     const priorVal = trend[priorIdx]?.spend || 0;
     const priorMonthName = formatMonthName(trend[priorIdx]?.month);
-    
+
     if (priorVal === 0) {
       return { pct: currentVal > 0 ? 100 : 0, hasData: true, currentVal, priorVal, priorMonthName };
     }
-    
+
     const pct = ((currentVal - priorVal) / priorVal) * 100;
     return { pct, hasData: true, currentVal, priorVal, priorMonthName };
   };
@@ -129,22 +129,20 @@ const ClientAnalysis: React.FC = () => {
         <div className="flex gap-4 border-b border-slate-200 pb-px mb-6 print:hidden">
           <button
             onClick={() => setActiveTab('BI')}
-            className={`pb-3 px-1 text-xs font-bold uppercase tracking-wider transition-all border-b-2 ${
-              activeTab === 'BI'
-                ? 'border-indigo-600 text-indigo-700 font-black'
-                : 'border-transparent text-slate-400 hover:text-slate-700'
-            }`}
+            className={`pb-3 px-1 text-xs font-bold uppercase tracking-wider transition-all border-b-2 ${activeTab === 'BI'
+              ? 'border-indigo-600 text-indigo-700 font-black'
+              : 'border-transparent text-slate-400 hover:text-slate-700'
+              }`}
           >
             <i className="fa-solid fa-chart-line mr-2"></i>
             Performance Overview
           </button>
           <button
             onClick={() => setActiveTab('ADVANCED')}
-            className={`pb-3 px-1 text-xs font-bold uppercase tracking-wider transition-all border-b-2 ${
-              activeTab === 'ADVANCED'
-                ? 'border-indigo-600 text-indigo-700 font-black'
-                : 'border-transparent text-slate-400 hover:text-slate-700'
-            }`}
+            className={`pb-3 px-1 text-xs font-bold uppercase tracking-wider transition-all border-b-2 ${activeTab === 'ADVANCED'
+              ? 'border-indigo-600 text-indigo-700 font-black'
+              : 'border-transparent text-slate-400 hover:text-slate-700'
+              }`}
           >
             <i className="fa-solid fa-calculator mr-2"></i>
             Advanced Business Analysis
@@ -189,9 +187,6 @@ const ClientAnalysis: React.FC = () => {
                 <span className="text-2xl font-black text-sky-900 leading-tight">
                   ₹{(stats?.current_month_mrp || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </span>
-                <div className="text-[9px] font-semibold text-sky-500 leading-none mt-3">
-                  Walk-in retail valuation this month
-                </div>
               </div>
 
               {/* Card 3: Total B2B (Current Month) */}
@@ -205,9 +200,6 @@ const ClientAnalysis: React.FC = () => {
                 <span className="text-2xl font-black text-emerald-900 leading-tight">
                   ₹{(stats?.current_month_b2b || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </span>
-                <div className="text-[9px] font-semibold text-emerald-500 leading-none mt-3">
-                  Including wallet deduction charges
-                </div>
               </div>
 
               {/* Card 4: This Month's Patients (Swapped ANL-2) */}
@@ -531,9 +523,8 @@ const ClientAnalysis: React.FC = () => {
                                 <text
                                   x={x + colWidth / 2}
                                   y={15 + dailyHeight + 10}
-                                  className={`text-[8px] font-bold text-center uppercase tracking-tighter ${
-                                    isToday ? 'fill-emerald-700 font-black' : 'fill-slate-400'
-                                  }`}
+                                  className={`text-[8px] font-bold text-center uppercase tracking-tighter ${isToday ? 'fill-emerald-700 font-black' : 'fill-slate-400'
+                                    }`}
                                   textAnchor="middle"
                                 >
                                   {d.label.split(' ')[0]}
@@ -541,9 +532,8 @@ const ClientAnalysis: React.FC = () => {
                                 <text
                                   x={x + colWidth / 2}
                                   y={15 + dailyHeight + 20}
-                                  className={`text-[7px] font-semibold text-center uppercase ${
-                                    isToday ? 'fill-emerald-600 font-black' : 'fill-slate-400'
-                                  }`}
+                                  className={`text-[7px] font-semibold text-center uppercase ${isToday ? 'fill-emerald-600 font-black' : 'fill-slate-400'
+                                    }`}
                                   textAnchor="middle"
                                 >
                                   {d.label.split(' ')[1]}
@@ -624,11 +614,10 @@ const ClientAnalysis: React.FC = () => {
                       <button
                         key={btn.label}
                         onClick={() => setTimeframe(btn.value as any)}
-                        className={`py-3 px-2 rounded-xl text-xs font-black uppercase transition-all shadow-sm ${
-                          timeframe === btn.value
-                            ? 'bg-indigo-600 text-white scale-[1.02]'
-                            : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-55'
-                        }`}
+                        className={`py-3 px-2 rounded-xl text-xs font-black uppercase transition-all shadow-sm ${timeframe === btn.value
+                          ? 'bg-indigo-600 text-white scale-[1.02]'
+                          : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-55'
+                          }`}
                       >
                         {btn.label}
                       </button>
@@ -711,7 +700,7 @@ const ClientAnalysis: React.FC = () => {
                         // The preceding month chronologically is the one after it in the reversed array (index idx + 1).
                         const nextMonthInList = arr[idx + 1];
                         const prevMonthSpend = nextMonthInList ? nextMonthInList.spend : 0;
-                        
+
                         let momPct = 0;
                         let hasPrev = prevMonthSpend > 0;
                         if (hasPrev) {
@@ -737,9 +726,8 @@ const ClientAnalysis: React.FC = () => {
                             </td>
                             <td className="py-3.5 px-4 text-center">
                               {hasPrev ? (
-                                <span className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-black text-[9px] font-mono ${
-                                  momPct >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                                }`}>
+                                <span className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-black text-[9px] font-mono ${momPct >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                                  }`}>
                                   <i className={`fa-solid text-[8px] ${momPct >= 0 ? 'fa-arrow-up' : 'fa-arrow-down'}`}></i>
                                   {momPct.toFixed(0)}%
                                 </span>

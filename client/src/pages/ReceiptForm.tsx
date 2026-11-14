@@ -1105,7 +1105,7 @@ const ReceiptForm: React.FC = () => {
                                     <p className="text-sm text-slate-500">{packageLists.find(p => p.id === parseInt(selectedListId))?.name}</p>
                                 )}
                                 <p className="text-sm font-bold text-slate-600">Payment: {details.payment_method}</p>
-                                <p className="text-sm text-slate-500 font-semibold">Doctor / Reference: {details.referred_by || 'DR. SELF'}</p>
+                                <p className="text-sm text-slate-500 font-semibold">Doctor: {details.referred_by || 'DR. SELF'}</p>
                             </div>
                         </section>
                     </div>
