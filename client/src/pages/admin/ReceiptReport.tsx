@@ -695,7 +695,13 @@ const ReceiptReport: React.FC = () => {
                 <div className="flex-1 space-y-1.5 w-full">
                     {biMetrics.mostUsedLabs.map((lab, idx) => {
                         const pct = totalLabsCount > 0 ? (lab.count / totalLabsCount) * 100 : 0;
-                        const cleanName = lab.name.replace(/\(([+-]?\d+(?:\.\d+)?%)\s*(Markup|Discount)?\)/i, '').trim();
+                        const cleanName = lab.name
+                            .replace(/^\[DELETED\]\s*/i, '')
+                            .replace(/_\d+$/, '')
+                            .replace(/\s*\[M\]/i, '')
+                            .replace(/\(([+-]?\d+(?:\.\d+)?%)\s*(Markup|Discount)?\)/i, '')
+                            .trim()
+                            .toUpperCase();
                         return (
                             <div key={idx} className="flex items-center justify-between text-[11px] leading-tight">
                                 <div className="flex items-center gap-1.5 min-w-0">

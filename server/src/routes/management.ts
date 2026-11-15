@@ -6,6 +6,7 @@ import ExcelJS from 'exceljs';
 import { db } from '../database';
 import { User, Lab, Receipt, Estimate, Customer, Branch, PackageList, FormattedCustomer, Document, Transaction, Package, LabReport } from '../types';
 import { isAdmin, isAuthenticated, getISTDateTimeString, upload, excelUpload, isStaffOrAdmin } from './shared';
+import { getReceiptMotherB2BCost } from './motherCostResolver';
 
 const router = Router();
 
@@ -765,77 +766,6 @@ router.get('/customers', isAuthenticated, (req, res) => {
     } catch (e: any) { res.status(500).json({ message: e.message }); }
 });
 
-function getReceiptMotherB2BCost(receiptId: number): number {
-    let totalMotherB2B = 0;
-    try {
-        const items = db.prepare('SELECT package_name, package_list_id FROM receipt_items WHERE receipt_id = ?').all(receiptId) as any[];
-        
-        items.forEach(item => {
-            let motherPrice: number | undefined = undefined;
-
-            if (item.package_list_id) {
-                // 1. Find lab_id for this package_list_id
-                const labMapping = db.prepare('SELECT lab_id FROM lab_package_lists WHERE package_list_id = ?').get(item.package_list_id) as { lab_id: number } | undefined;
-                
-                if (labMapping) {
-                    // 2. Find the Mother Rate List for this lab
-                    const motherList = db.prepare(`
-                        SELECT pl.id, pl.name 
-                        FROM package_lists pl 
-                        JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id 
-                        WHERE lpl.lab_id = ? 
-                          AND pl.name NOT LIKE '%from%' 
-                          AND (pl.name LIKE '% Mother Ratelist' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
-                        ORDER BY CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC 
-                        LIMIT 1
-                    `).get(labMapping.lab_id, labMapping.lab_id) as { id: number; name: string } | undefined;
-
-                    if (motherList) {
-                        // 3. Find price in Mother List: exact match first
-                        const motherPkg = db.prepare('SELECT b2b_price FROM packages WHERE package_list_id = ? AND UPPER(TRIM(name)) = UPPER(TRIM(?))')
-                            .get(motherList.id, item.package_name) as { b2b_price: number } | undefined;
-                        if (motherPkg) {
-                            motherPrice = motherPkg.b2b_price;
-                        } else {
-                            // Check alias or code_name match
-                            const aliasPkg = db.prepare(`
-                                SELECT p.b2b_price FROM packages p 
-                                WHERE p.package_list_id = ? AND (
-                                    p.name IN (
-                                        SELECT mp.name FROM master_packages mp 
-                                        JOIN master_package_aliases mpa ON mp.id = mpa.master_package_id 
-                                        WHERE UPPER(TRIM(mpa.alias_name)) = UPPER(TRIM(?))
-                                    )
-                                    OR (p.code_name IS NOT NULL AND p.code_name = (
-                                        SELECT code_name FROM packages WHERE package_list_id = ? AND UPPER(TRIM(name)) = UPPER(TRIM(?)) LIMIT 1
-                                    ))
-                                ) LIMIT 1
-                            `).get(motherList.id, item.package_name, item.package_list_id, item.package_name) as { b2b_price: number } | undefined;
-                            if (aliasPkg) {
-                                motherPrice = aliasPkg.b2b_price;
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Fallback: If not found in Mother List, check the item's rate list price
-            if (motherPrice === undefined && item.package_list_id) {
-                const itemPkg = db.prepare('SELECT b2b_price FROM packages WHERE package_list_id = ? AND UPPER(TRIM(name)) = UPPER(TRIM(?))')
-                    .get(item.package_list_id, item.package_name) as { b2b_price: number } | undefined;
-                if (itemPkg) motherPrice = itemPkg.b2b_price;
-            }
-
-            if (typeof motherPrice === 'number') {
-                totalMotherB2B += motherPrice;
-            }
-        });
-    } catch (err) {
-        console.error("Failed to compute mother B2B cost for receipt:", receiptId, err);
-    }
-    return totalMotherB2B;
-}
-
 router.get('/receipts', isAuthenticated, (req, res) => {
     const user = (req.session as any).user as User;
     try {
@@ -1072,13 +1002,29 @@ router.put('/branches/:id', isAdmin, (req, res) => {
 
 router.post('/labs', isAdmin, (req, res) => {
     const { name } = req.body;
+    if (!name || typeof name !== 'string' || !name.trim()) {
+        return res.status(400).json({ message: 'Lab name is required' });
+    }
+    const normalizedLabName = name.trim().toUpperCase();
+
     try {
+        const existingLab = db.prepare('SELECT id, name, is_deleted FROM labs WHERE UPPER(TRIM(name)) = ?').get(normalizedLabName) as { id: number; name: string; is_deleted: number } | undefined;
+        
+        if (existingLab) {
+            if (!existingLab.is_deleted) {
+                return res.status(400).json({ message: `A laboratory named '${normalizedLabName}' already exists.` });
+            }
+            // Reactivate previously soft-deleted lab with clean uppercase name
+            db.prepare('UPDATE labs SET name = ?, is_deleted = 0 WHERE id = ?').run(normalizedLabName, existingLab.id);
+            return res.status(200).json({ message: 'Lab reactivated', labId: existingLab.id });
+        }
+
         const result = db.transaction(() => {
-            const labRun = db.prepare('INSERT INTO labs (name) VALUES (?)').run(name);
+            const labRun = db.prepare('INSERT INTO labs (name) VALUES (?)').run(normalizedLabName);
             const labId = labRun.lastInsertRowid;
             
             // Auto create Mother Ratelist
-            const listName = `${name} Mother Ratelist`;
+            const listName = `${normalizedLabName} Mother Ratelist`;
             const listRun = db.prepare('INSERT INTO package_lists (name) VALUES (?)').run(listName);
             const listId = listRun.lastInsertRowid;
             
@@ -1102,17 +1048,19 @@ router.delete('/labs/:id', isAdmin, (req, res) => {
             if (!lab) throw new Error("Lab not found");
             
             const timestamp = Math.floor(Date.now() / 1000);
-            const deletedLabName = `[DELETED] ${lab.name}_${timestamp}`;
+            const cleanName = lab.name.replace(/^\[DELETED\]\s*/i, '').replace(/_\d+$/, '').trim().toUpperCase();
+            const deletedLabName = `[DELETED] ${cleanName}_${timestamp}`;
             
             // 1. Rename and soft-delete the lab
             db.prepare('UPDATE labs SET name = ?, is_deleted = 1 WHERE id = ?').run(deletedLabName, labId);
             
-            // 2. Rename associated package lists to free up unique name constraints
+            // 2. Rename associated package lists preserving Mother Ratelist suffix for audit & margin history
             const lists = db.prepare('SELECT pl.id, pl.name FROM package_lists pl JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id WHERE lpl.lab_id = ?').all(labId) as any[];
             const renameListStmt = db.prepare('UPDATE package_lists SET name = ? WHERE id = ?');
             
             lists.forEach(list => {
-                const deletedListName = `[DELETED] ${list.name}_${timestamp}`;
+                const cleanListName = list.name.replace(/^\[DELETED\]\s*/i, '').replace(/_\d+$/, '').trim();
+                const deletedListName = `[DELETED] ${cleanListName}_${timestamp}`;
                 renameListStmt.run(deletedListName, list.id);
             });
         });
@@ -1938,22 +1886,38 @@ router.get('/admin/bi-metrics', isAdmin, (req, res) => {
         const mostUsedTests = db.prepare(`
             SELECT package_name as name, COUNT(*) as count 
             FROM receipt_items 
+            WHERE package_name IS NOT NULL AND package_name != ''
             GROUP BY package_name 
             ORDER BY count DESC 
             LIMIT 10
         `).all();
 
-        // 2. Most used labs
-        const mostUsedLabs = db.prepare(`
-            SELECT DISTINCT l.name as name, COUNT(DISTINCT r.id) as count
+        // 2. Most used labs - Aggregated & normalized by uppercase lab name
+        const rawLabs = db.prepare(`
+            SELECT l.name as raw_name, COUNT(DISTINCT r.id) as count
             FROM labs l
             JOIN lab_package_lists lpl ON l.id = lpl.lab_id
             JOIN receipt_items ri ON lpl.package_list_id = ri.package_list_id
             JOIN receipts r ON ri.receipt_id = r.id
-            GROUP BY l.name
-            ORDER BY count DESC
-            LIMIT 10
-        `).all();
+            GROUP BY l.id, l.name
+        `).all() as { raw_name: string; count: number }[];
+
+        const labMap = new Map<string, number>();
+        for (const item of rawLabs) {
+            const cleanName = item.raw_name
+                .replace(/^\[DELETED\]\s*/i, '')
+                .replace(/_\d+$/, '')
+                .replace(/\s*\[M\]/i, '')
+                .trim()
+                .toUpperCase();
+            if (cleanName) {
+                labMap.set(cleanName, (labMap.get(cleanName) || 0) + item.count);
+            }
+        }
+        const mostUsedLabs = Array.from(labMap.entries())
+            .map(([name, count]) => ({ name, count }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 10);
 
         res.json({ mostUsedTests, mostUsedLabs });
     } catch (e: any) {

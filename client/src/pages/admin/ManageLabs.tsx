@@ -338,7 +338,7 @@ const ManageLabs: React.FC = () => {
     const handleAddLab = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            await apiService.createLab(newLabName);
+            await apiService.createLab(newLabName.trim().toUpperCase());
             setNewLabName('');
             fetchData();
         } catch (error) {
@@ -1492,7 +1492,16 @@ const ManageLabs: React.FC = () => {
                             <label htmlFor="newLabName" className="text-[10px] font-bold text-gray-400 uppercase ml-1">Official Lab Name</label>
                             <div className="relative">
                                 <i className="fa-solid fa-signature absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
-                                <input id="newLabName" type="text" value={newLabName} onChange={e => setNewLabName(e.target.value)} placeholder="e.g. Apollo Diagnostics" required className="w-full pl-9 p-2 border border-gray-200 rounded-lg bg-white focus:ring-2 focus:ring-blue-50 outline-none transition-all text-sm" />
+                                <input 
+                                    id="newLabName" 
+                                    type="text" 
+                                    value={newLabName} 
+                                    onChange={e => setNewLabName(e.target.value.toUpperCase())} 
+                                    placeholder="e.g. APOLLO DIAGNOSTICS" 
+                                    required 
+                                    style={{ textTransform: 'uppercase' }}
+                                    className="w-full pl-9 p-2 border border-gray-200 rounded-lg bg-white focus:ring-2 focus:ring-blue-50 outline-none transition-all text-sm uppercase" 
+                                />
                             </div>
                         </div>
                         <button type="submit" className="w-full sm:w-auto px-6 py-2 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 transition-all shadow-sm flex items-center justify-center gap-2 whitespace-nowrap text-sm h-[38px]">

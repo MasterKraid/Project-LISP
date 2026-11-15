@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db } from '../database';
 import { User, Receipt, Estimate, Customer, Branch, PackageList, Package, Transaction, Lab } from '../types';
 import { isAuthenticated, isAdmin, getISTDateTimeString } from './shared';
+import { resolveItemMotherCost } from './motherCostResolver';
 
 const router = Router();
 
@@ -432,51 +433,16 @@ router.get('/receipts/:id', isAuthenticated, (req, res) => {
             `).get(firstItemWithList.package_list_id) as { lab_id: number; lab_name: string } | undefined;
         }
 
-        // Find mother ratelist for this lab (if any) to calculate per-item mother cost and margin
-        let motherListId: number | null = null;
-        if (labInfo && labInfo.lab_id) {
-            const motherList = db.prepare(`
-                SELECT pl.id FROM package_lists pl
-                JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id
-                WHERE lpl.lab_id = ? 
-                  AND pl.name NOT LIKE '%from%' 
-                  AND (pl.name LIKE '% Mother Ratelist' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
-                ORDER BY CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC 
-                LIMIT 1
-            `).get(labInfo.lab_id, labInfo.lab_id) as { id: number } | undefined;
-            if (motherList) motherListId = motherList.id;
-        }
-
+        // Calculate per-item mother cost and margin using unified resolver
         enrichedItems = enrichedItems.map(item => {
-            let code_name = '';
-            let mother_cost = 0;
-
-            const pkg = db.prepare('SELECT code_name FROM packages WHERE name = ? AND code_name IS NOT NULL LIMIT 1').get(item.package_name) as { code_name: string } | undefined;
-            if (pkg && pkg.code_name) {
-                code_name = pkg.code_name;
-            } else {
-                const mp = db.prepare('SELECT code_name FROM master_packages WHERE name = ? LIMIT 1').get(item.package_name) as { code_name: string } | undefined;
-                if (mp && mp.code_name) code_name = mp.code_name;
-            }
-
-            if (motherListId) {
-                const motherPkg = db.prepare(`
-                    SELECT b2b_price FROM packages 
-                    WHERE package_list_id = ? AND (UPPER(name) = UPPER(?) OR (code_name IS NOT NULL AND UPPER(code_name) = UPPER(?)))
-                    LIMIT 1
-                `).get(motherListId, item.package_name, code_name || item.package_name) as { b2b_price: number } | undefined;
-                if (motherPkg) {
-                    mother_cost = motherPkg.b2b_price;
-                }
-            }
-
+            const res = resolveItemMotherCost(item, receipt);
             const effectiveRevenue = (item.b2b_price !== undefined && item.b2b_price > 0) ? item.b2b_price : (item.mrp || 0);
-            const margin = effectiveRevenue - mother_cost;
+            const margin = effectiveRevenue - res.mother_cost;
 
             return {
                 ...item,
-                code_name,
-                mother_cost,
+                code_name: res.code_name,
+                mother_cost: res.mother_cost,
                 margin
             };
         });

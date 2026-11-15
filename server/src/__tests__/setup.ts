@@ -58,7 +58,8 @@ export function createTestDb() {
         CREATE TABLE IF NOT EXISTS labs (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE,
-            logo_path TEXT
+            logo_path TEXT,
+            is_deleted BOOLEAN DEFAULT 0
         );
 
         CREATE TABLE IF NOT EXISTS customers (
@@ -147,6 +148,7 @@ export function createTestDb() {
         CREATE TABLE IF NOT EXISTS master_packages (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+            code_name TEXT,
             created_at TEXT NOT NULL
         );
 

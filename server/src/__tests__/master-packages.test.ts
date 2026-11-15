@@ -23,7 +23,7 @@ describe('Master Packages & Alias Uploads', () => {
 
         const pkg = db.prepare('SELECT * FROM master_packages WHERE id = ?').get(res.lastInsertRowid) as any;
         expect(pkg.name).toBe('Complete Blood Count');
-        expect(pkg.code_name).toBeUndefined();
+        expect(pkg.code_name).toBeFalsy();
 
         const aliases = db.prepare('SELECT alias_name FROM master_package_aliases WHERE master_package_id = ?').all(res.lastInsertRowid) as any[];
         expect(aliases.map(a => a.alias_name)).toEqual(['CBC', 'HEMOGRAM']);
