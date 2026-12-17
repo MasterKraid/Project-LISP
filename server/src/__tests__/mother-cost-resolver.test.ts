@@ -87,4 +87,60 @@ describe('Mother Cost Resolver & Lab Unification', () => {
         const totalCost = getReceiptMotherB2BCost(receiptId, db);
         expect(totalCost).toBe(175);
     });
+
+    test('active lab mother list strictly takes precedence over deleted lab mother list with same base name when no parent_id is set', () => {
+        // Insert a deleted lab with the same base name and lower list ID
+        db.prepare("INSERT INTO labs (id, name, is_deleted) VALUES (16, '[DELETED] APOLLO DIAGNOSTICS_1794673219', 1)").run();
+        db.prepare("INSERT INTO package_lists (id, name) VALUES (63, '[DELETED] Apollo Diagnostics Mother Ratelist_1794673219')").run();
+        db.prepare("INSERT INTO lab_package_lists (lab_id, package_list_id) VALUES (16, 63)").run();
+
+        // In deleted list 63, CBC price is 99
+        db.prepare("INSERT INTO packages (package_list_id, name, code_name, mrp, b2b_price) VALUES (63, 'CBC (COMPLETE BLOOD COUNT)', 'CBC', 300, 99)").run();
+
+        // In active list 92, CBC price is 120
+        // When resolving an unmapped item, it MUST resolve to active list 92 (120), NOT deleted list 63 (99)
+        const res = resolveItemMotherCost(
+            { package_name: 'CBC (COMPLETE BLOOD COUNT)' },
+            undefined,
+            db
+        );
+        expect(res.mother_cost).toBe(120);
+    });
+
+    test('child list with parent_package_list_id maps to its exact parent ID even if the parent lab is deleted', () => {
+        // Deleted mother list 63 (CBC = 99)
+        db.prepare("INSERT INTO labs (id, name, is_deleted) VALUES (16, '[DELETED] APOLLO DIAGNOSTICS_1794673219', 1)").run();
+        db.prepare("INSERT INTO package_lists (id, name) VALUES (63, '[DELETED] Apollo Diagnostics Mother Ratelist_1794673219')").run();
+        db.prepare("INSERT INTO packages (package_list_id, name, code_name, mrp, b2b_price) VALUES (63, 'CBC (COMPLETE BLOOD COUNT)', 'CBC', 300, 99)").run();
+
+        // Active mother list 92 (CBC = 120) already exists
+
+        // Child list 80 has parent_package_list_id = 63 (deleted parent)
+        db.prepare("INSERT INTO package_lists (id, name, parent_package_list_id) VALUES (80, 'OLD APOLLO CHILD LIST', 63)").run();
+
+        // Child list 81 has parent_package_list_id = 92 (active parent)
+        db.prepare("INSERT INTO package_lists (id, name, parent_package_list_id) VALUES (81, 'NEW APOLLO CHILD LIST', 92)").run();
+
+        const resOld = resolveItemMotherCost(
+            { package_name: 'CBC (COMPLETE BLOOD COUNT)', package_list_id: 80 },
+            undefined,
+            db
+        );
+        expect(resOld.mother_cost).toBe(99); // Resolves to its true parent (63)!
+
+        const resNew = resolveItemMotherCost(
+            { package_name: 'CBC (COMPLETE BLOOD COUNT)', package_list_id: 81 },
+            undefined,
+            db
+        );
+        expect(resNew.mother_cost).toBe(120); // Resolves to its true parent (92)!
+    });
+
+    test('receipt with precomputed mother_b2b_cost snapshot returns stored snapshot directly', () => {
+        const recRun = db.prepare("INSERT INTO receipts (customer_id, branch_id, created_at, total_mrp, amount_final, amount_received, amount_due, payment_method, num_tests, created_by_user_id, b2b_cost, mother_b2b_cost) VALUES (1, 1, '2026-11-15', 500, 500, 500, 0, 'Cash', 1, 1, 175, 142.50)").run();
+        const receiptId = recRun.lastInsertRowid as number;
+
+        const totalCost = getReceiptMotherB2BCost(receiptId, db);
+        expect(totalCost).toBe(142.50);
+    });
 });

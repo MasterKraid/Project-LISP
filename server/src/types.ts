@@ -57,6 +57,7 @@ export interface Branch {
 export interface PackageList {
     id: number;
     name: string;
+    parent_package_list_id?: number | null;
     package_count?: number;
 }
 
@@ -131,6 +132,7 @@ export interface Receipt {
     acting_as_client_id?: number;
     data_entry_done?: number;
     b2b_cost?: number;
+    mother_b2b_cost?: number;
 }
 
 export interface Estimate {
@@ -149,6 +151,9 @@ export interface DocumentItem {
     package_name: string;
     mrp: number;
     discount_percentage: number;
+    package_list_id?: number;
+    b2b_price?: number;
+    mother_cost?: number;
 }
 
 export interface FormattedCustomer extends Customer {

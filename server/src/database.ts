@@ -150,24 +150,43 @@ try {
     console.error("Migration check failed for labs is_deleted:", error);
 }
 
-// MIGRATION: Clean up orphaned Mother Rate Lists from package_lists table
+// MIGRATION: Check if 'package_lists' table has 'parent_package_list_id'
 try {
-    const orphanedLists = db.prepare(`
-        SELECT id, name FROM package_lists 
-        WHERE name LIKE '% Mother Ratelist' 
-          AND id NOT IN (SELECT DISTINCT package_list_id FROM lab_package_lists)
-    `).all() as any[];
-    
-    if (orphanedLists.length > 0) {
-        console.log(`Migrating database: Found ${orphanedLists.length} orphaned Mother Rate Lists. Cleaning them up...`);
-        const deleteList = db.prepare("DELETE FROM package_lists WHERE id = ?");
-        orphanedLists.forEach(list => {
-            console.log(`Deleting orphaned rate list: "${list.name}" (ID: ${list.id})`);
-            deleteList.run(list.id);
-        });
+    const tableInfo = db.prepare("PRAGMA table_info(package_lists)").all() as any[];
+    const hasParentId = tableInfo.some(col => col.name === 'parent_package_list_id');
+
+    if (tableInfo.length > 0 && !hasParentId) {
+        console.log("Migrating database: Adding parent_package_list_id column to package_lists...");
+        db.prepare("ALTER TABLE package_lists ADD COLUMN parent_package_list_id INTEGER REFERENCES package_lists(id) ON DELETE SET NULL").run();
     }
 } catch (error) {
-    console.error("Migration cleanup failed for orphaned package lists:", error);
+    console.error("Migration check failed for package_lists parent_package_list_id:", error);
+}
+
+// MIGRATION: Check if 'receipts' table has 'mother_b2b_cost'
+try {
+    const tableInfo = db.prepare("PRAGMA table_info(receipts)").all() as any[];
+    const hasMotherB2B = tableInfo.some(col => col.name === 'mother_b2b_cost');
+
+    if (tableInfo.length > 0 && !hasMotherB2B) {
+        console.log("Migrating database: Adding mother_b2b_cost column to receipts...");
+        db.prepare("ALTER TABLE receipts ADD COLUMN mother_b2b_cost REAL DEFAULT 0").run();
+    }
+} catch (error) {
+    console.error("Migration check failed for receipts mother_b2b_cost:", error);
+}
+
+// MIGRATION: Check if 'receipt_items' table has 'mother_cost'
+try {
+    const tableInfo = db.prepare("PRAGMA table_info(receipt_items)").all() as any[];
+    const hasMotherCost = tableInfo.some(col => col.name === 'mother_cost');
+
+    if (tableInfo.length > 0 && !hasMotherCost) {
+        console.log("Migrating database: Adding mother_cost column to receipt_items...");
+        db.prepare("ALTER TABLE receipt_items ADD COLUMN mother_cost REAL DEFAULT 0").run();
+    }
+} catch (error) {
+    console.error("Migration check failed for receipt_items mother_cost:", error);
 }
 
 
@@ -229,7 +248,8 @@ const schema = `
     -- ... and so on for all other tables
     CREATE TABLE IF NOT EXISTS package_lists (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
-        name TEXT NOT NULL UNIQUE
+        name TEXT NOT NULL UNIQUE,
+        parent_package_list_id INTEGER REFERENCES package_lists(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS packages (
@@ -294,6 +314,7 @@ const schema = `
         acting_as_client_id INTEGER,
         data_entry_done BOOLEAN NOT NULL DEFAULT 0,
         b2b_cost REAL DEFAULT 0,
+        mother_b2b_cost REAL DEFAULT 0,
         FOREIGN KEY (customer_id) REFERENCES customers(id),
         FOREIGN KEY (branch_id) REFERENCES branches(id),
         FOREIGN KEY (created_by_user_id) REFERENCES users(id),
@@ -308,6 +329,7 @@ const schema = `
         discount_percentage REAL NOT NULL,
         package_list_id INTEGER,
         b2b_price REAL DEFAULT 0,
+        mother_cost REAL DEFAULT 0,
         FOREIGN KEY (receipt_id) REFERENCES receipts(id) ON DELETE CASCADE
     );
 

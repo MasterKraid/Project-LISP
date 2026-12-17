@@ -42,7 +42,8 @@ export function createTestDb() {
 
         CREATE TABLE IF NOT EXISTS package_lists (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL UNIQUE
+            name TEXT NOT NULL UNIQUE,
+            parent_package_list_id INTEGER REFERENCES package_lists(id) ON DELETE SET NULL
         );
 
         CREATE TABLE IF NOT EXISTS packages (
@@ -100,6 +101,7 @@ export function createTestDb() {
             data_entry_done BOOLEAN NOT NULL DEFAULT 0,
             alarm_done BOOLEAN NOT NULL DEFAULT 0,
             b2b_cost REAL DEFAULT 0,
+            mother_b2b_cost REAL DEFAULT 0,
             FOREIGN KEY (customer_id) REFERENCES customers(id),
             FOREIGN KEY (branch_id) REFERENCES branches(id),
             FOREIGN KEY (created_by_user_id) REFERENCES users(id),
@@ -114,6 +116,7 @@ export function createTestDb() {
             discount_percentage REAL NOT NULL,
             package_list_id INTEGER,
             b2b_price REAL DEFAULT 0,
+            mother_cost REAL DEFAULT 0,
             FOREIGN KEY (receipt_id) REFERENCES receipts(id) ON DELETE CASCADE
         );
 

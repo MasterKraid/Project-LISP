@@ -143,40 +143,46 @@ router.get('/package-lists', isAdmin, (req, res) => {
                     }
                 });
             } else if (!isMother) {
-                const assignedLabs = listToLabs.get(list.id) || [];
-                for (const alab of assignedLabs) {
-                    const siblingListIds = labToLists.get(alab.lab_id) || [];
-                    const motherList = lists.find(l => siblingListIds.includes(l.id) && isMotherRatelistName(l.name));
-                    if (motherList && motherList.id !== list.id) {
-                        motherListName = motherList.name;
-                        const childPkgs = getListPackages(list.id);
-                        const motherPkgs = getListPackages(motherList.id);
+                let motherList: any = null;
+                if (list.parent_package_list_id) {
+                    motherList = lists.find(l => l.id === list.parent_package_list_id);
+                }
+                if (!motherList) {
+                    const assignedLabs = listToLabs.get(list.id) || [];
+                    for (const alab of assignedLabs) {
+                        const siblingListIds = labToLists.get(alab.lab_id) || [];
+                        motherList = lists.find(l => siblingListIds.includes(l.id) && isMotherRatelistName(l.name));
+                        if (motherList && motherList.id !== list.id) break;
+                    }
+                }
+                if (motherList && motherList.id !== list.id) {
+                    motherListName = motherList.name;
+                    const childPkgs = getListPackages(list.id);
+                    const motherPkgs = getListPackages(motherList.id);
 
-                        const motherExactNames = new Set(motherPkgs.map(p => p.name.trim().toUpperCase()));
-                        const motherNormMap = new Map<string, string>();
-                        for (const mp of motherPkgs) {
-                            motherNormMap.set(normalizeTestName(mp.name), mp.name);
-                        }
+                    const motherExactNames = new Set(motherPkgs.map(p => p.name.trim().toUpperCase()));
+                    const motherNormMap = new Map<string, string>();
+                    for (const mp of motherPkgs) {
+                        motherNormMap.set(normalizeTestName(mp.name), mp.name);
+                    }
 
-                        for (const cp of childPkgs) {
-                            const exactName = cp.name.trim().toUpperCase();
-                            if (!motherExactNames.has(exactName)) {
-                                const normName = normalizeTestName(cp.name);
-                                const similarMotherName = motherNormMap.get(normName);
-                                if (similarMotherName) {
-                                    spacingMismatches.push({
-                                        child_test: cp.name,
-                                        mother_test: similarMotherName,
-                                        reason: `Spacing mismatch with "${similarMotherName}" in Mother Rate`
-                                    });
-                                } else {
-                                    extraTests.push({
-                                        child_test: cp.name
-                                    });
-                                }
+                    for (const cp of childPkgs) {
+                        const exactName = cp.name.trim().toUpperCase();
+                        if (!motherExactNames.has(exactName)) {
+                            const normName = normalizeTestName(cp.name);
+                            const similarMotherName = motherNormMap.get(normName);
+                            if (similarMotherName) {
+                                spacingMismatches.push({
+                                    child_test: cp.name,
+                                    mother_test: similarMotherName,
+                                    reason: `Spacing mismatch with "${similarMotherName}" in Mother Rate`
+                                });
+                            } else {
+                                extraTests.push({
+                                    child_test: cp.name
+                                });
                             }
                         }
-                        break;
                     }
                 }
             }
@@ -775,7 +781,8 @@ router.get('/receipts', isAuthenticated, (req, res) => {
                 SELECT r.id, r.created_at, c.name as customer_name, c.id as customer_id, c.prefix, r.amount_final, r.total_mrp, r.payment_method, r.referred_by, r.num_tests,
                        u.alias as user_alias, u.username as username, u.role as user_role, r.acting_as_client_id, r.created_by_user_id,
                        cl.alias as client_alias, cl.username as client_username,
-                       COALESCE(r.b2b_cost, (SELECT amount_deducted FROM transactions WHERE receipt_id = r.id AND type = 'RECEIPT_DEDUCTION'), 0) AS b2b_cost
+                       COALESCE(r.b2b_cost, (SELECT amount_deducted FROM transactions WHERE receipt_id = r.id AND type = 'RECEIPT_DEDUCTION'), 0) AS b2b_cost,
+                       COALESCE(r.mother_b2b_cost, 0) AS mother_b2b_cost
                 FROM receipts r 
                 JOIN customers c ON r.customer_id = c.id 
                 JOIN users u ON r.created_by_user_id = u.id 
@@ -788,7 +795,8 @@ router.get('/receipts', isAuthenticated, (req, res) => {
                 SELECT r.id, r.created_at, c.name as customer_name, c.id as customer_id, c.prefix, r.amount_final, r.total_mrp, r.payment_method, r.referred_by, r.num_tests,
                        u.alias as user_alias, u.username as username, u.role as user_role, r.acting_as_client_id, r.created_by_user_id,
                        cl.alias as client_alias, cl.username as client_username,
-                       COALESCE(r.b2b_cost, (SELECT amount_deducted FROM transactions WHERE receipt_id = r.id AND type = 'RECEIPT_DEDUCTION'), 0) AS b2b_cost
+                       COALESCE(r.b2b_cost, (SELECT amount_deducted FROM transactions WHERE receipt_id = r.id AND type = 'RECEIPT_DEDUCTION'), 0) AS b2b_cost,
+                       COALESCE(r.mother_b2b_cost, 0) AS mother_b2b_cost
                 FROM receipts r 
                 JOIN customers c ON r.customer_id = c.id 
                 JOIN users u ON r.created_by_user_id = u.id 
@@ -804,13 +812,14 @@ router.get('/receipts', isAuthenticated, (req, res) => {
             }
             const isClient = Boolean(r.acting_as_client_id != null || r.user_role === 'CLIENT' || (r.b2b_cost != null && r.b2b_cost > 0));
 
-            // Resolve Associated Lab Info dynamically using 3-step prioritized query
+            // Resolve Associated Lab Info dynamically using 3-step prioritized query (prioritizing active labs)
             let labInfo = db.prepare(`
                 SELECT DISTINCT l.id as lab_id, l.name as lab_name
                 FROM labs l
                 JOIN lab_package_lists lpl ON l.id = lpl.lab_id
                 JOIN receipt_items ri ON lpl.package_list_id = ri.package_list_id
                 WHERE ri.receipt_id = ? AND ri.package_list_id IS NOT NULL
+                ORDER BY l.is_deleted ASC, l.id DESC
                 LIMIT 1
             `).get(r.id) as { lab_id: number; lab_name: string } | undefined;
 
@@ -824,6 +833,7 @@ router.get('/receipts', isAuthenticated, (req, res) => {
                     JOIN packages p ON pl.id = p.package_list_id
                     JOIN receipt_items ri ON p.name = ri.package_name
                     WHERE ri.receipt_id = ? AND upla.user_id = COALESCE(?, ?)
+                    ORDER BY l.is_deleted ASC, l.id DESC
                     LIMIT 1
                 `).get(r.id, r.acting_as_client_id, r.created_by_user_id) as { lab_id: number; lab_name: string } | undefined;
             }
@@ -837,11 +847,12 @@ router.get('/receipts', isAuthenticated, (req, res) => {
                     JOIN packages p ON pl.id = p.package_list_id
                     JOIN receipt_items ri ON p.name = ri.package_name
                     WHERE ri.receipt_id = ?
+                    ORDER BY l.is_deleted ASC, l.id DESC
                     LIMIT 1
                 `).get(r.id) as { lab_id: number; lab_name: string } | undefined;
             }
 
-            const receiptItems = db.prepare('SELECT ri.id, ri.package_name, ri.mrp, ri.discount_percentage, ri.package_list_id FROM receipt_items ri WHERE ri.receipt_id = ?').all(r.id) as any[];
+            const receiptItems = db.prepare('SELECT ri.id, ri.package_name, ri.mrp, ri.discount_percentage, ri.package_list_id, ri.mother_cost FROM receipt_items ri WHERE ri.receipt_id = ?').all(r.id) as any[];
             const testNames = receiptItems.map(i => i.package_name).join(', ');
 
             return {
@@ -855,7 +866,7 @@ router.get('/receipts', isAuthenticated, (req, res) => {
                 amount_final: r.amount_final,
                 total_mrp: r.total_mrp,
                 b2b_cost: r.b2b_cost || 0,
-                mother_b2b_cost: getReceiptMotherB2BCost(r.id),
+                mother_b2b_cost: (typeof r.mother_b2b_cost === 'number' && r.mother_b2b_cost > 0) ? r.mother_b2b_cost : getReceiptMotherB2BCost(r.id),
                 payment_method: r.payment_method,
                 created_by_user: creator,
                 acting_as_client_id: r.acting_as_client_id || undefined,
@@ -1113,11 +1124,20 @@ router.put('/labs/:id/lists', isAdmin, (req, res) => {
             }
         }
 
+        const effectiveMotherList = ownMotherList || Array.from(finalSet).map(lid => {
+            const row = db.prepare('SELECT id, name FROM package_lists WHERE id = ?').get(lid) as { id: number; name: string } | undefined;
+            return row;
+        }).find(r => r && isMotherRatelistName(r.name));
+
         const transaction = db.transaction(() => {
             db.prepare('DELETE FROM lab_package_lists WHERE lab_id = ?').run(labId);
             const insert = db.prepare('INSERT INTO lab_package_lists (lab_id, package_list_id) VALUES (?, ?)');
+            const updateParentStmt = db.prepare('UPDATE package_lists SET parent_package_list_id = ? WHERE id = ?');
             for (const lid of finalSet) {
                 insert.run(labId, lid);
+                if (effectiveMotherList && lid !== effectiveMotherList.id) {
+                    updateParentStmt.run(effectiveMotherList.id, lid);
+                }
             }
         });
         transaction();
@@ -1174,7 +1194,8 @@ router.put('/labs/:id/logo', isAdmin, (req, res) => {
 // Package List & Package Management
 router.post('/package-lists', isAdmin, (req, res) => {
     try {
-        const result = db.prepare('INSERT INTO package_lists (name) VALUES (?)').run(req.body.name);
+        const { name, parent_package_list_id } = req.body;
+        const result = db.prepare('INSERT INTO package_lists (name, parent_package_list_id) VALUES (?, ?)').run(name, parent_package_list_id || null);
         res.status(201).json({ id: result.lastInsertRowid, message: 'List created' });
     } catch (e: any) { res.status(500).json({ message: e.message }); }
 });
@@ -1250,8 +1271,14 @@ router.post('/package-lists/:id/clone', isAdmin, (req, res) => {
             if (!target) throw new Error("Target package list not found.");
             
             // Verify source exists
-            const source = db.prepare('SELECT id FROM package_lists WHERE id = ?').get(sourceListId);
+            const source = db.prepare('SELECT id, name, parent_package_list_id FROM package_lists WHERE id = ?').get(sourceListId) as { id: number; name: string; parent_package_list_id?: number | null } | undefined;
             if (!source) throw new Error("Source package list not found.");
+
+            // Update parent_package_list_id on target
+            const effectiveParentId = source.parent_package_list_id || (isMotherRatelistName(source.name) ? source.id : null);
+            if (effectiveParentId) {
+                db.prepare('UPDATE package_lists SET parent_package_list_id = ? WHERE id = ?').run(effectiveParentId, targetListId);
+            }
             
             // Clear existing target packages
             db.prepare('DELETE FROM packages WHERE package_list_id = ?').run(targetListId);
@@ -1306,7 +1333,15 @@ router.post('/package-lists/auto-create-client-list', isAdmin, (req, res) => {
     const { username, labId } = req.body;
     try {
         const transaction = db.transaction(() => {
-            const listRun = db.prepare('INSERT INTO package_lists (name) VALUES (?)').run(username);
+            const labMother = db.prepare(`
+                SELECT pl.id FROM package_lists pl
+                JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id
+                WHERE lpl.lab_id = ? AND pl.name NOT LIKE '%from%' AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
+                LIMIT 1
+            `).get(labId) as { id: number } | undefined;
+            const parentId = labMother ? labMother.id : null;
+
+            const listRun = db.prepare('INSERT INTO package_lists (name, parent_package_list_id) VALUES (?, ?)').run(username, parentId);
             const listId = listRun.lastInsertRowid;
             db.prepare('INSERT INTO lab_package_lists (lab_id, package_list_id) VALUES (?, ?)').run(labId, listId);
             return listId;
@@ -1317,9 +1352,13 @@ router.post('/package-lists/auto-create-client-list', isAdmin, (req, res) => {
 });
 
 router.put('/package-lists/:id', isAdmin, (req, res) => {
-    const { name } = req.body;
+    const { name, parent_package_list_id } = req.body;
     try {
-        db.prepare('UPDATE package_lists SET name = ? WHERE id = ?').run(name, req.params.id);
+        if (parent_package_list_id !== undefined) {
+            db.prepare('UPDATE package_lists SET name = ?, parent_package_list_id = ? WHERE id = ?').run(name, parent_package_list_id, req.params.id);
+        } else {
+            db.prepare('UPDATE package_lists SET name = ? WHERE id = ?').run(name, req.params.id);
+        }
         res.status(204).send();
     } catch (e: any) { res.status(500).json({ message: e.message }); }
 });
@@ -1720,8 +1759,10 @@ router.get('/comparison/data', isAuthenticated, (req, res) => {
                 JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id
                 WHERE lpl.lab_id = ? 
                   AND pl.name NOT LIKE '%from%' 
-                  AND (pl.name LIKE '% Mother Ratelist' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
-                ORDER BY CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC 
+                  AND pl.name NOT LIKE '[DELETED]%'
+                  AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '% Mother Rate List%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
+                ORDER BY CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC,
+                         pl.id DESC 
                 LIMIT 1
             `).get(lab.id, lab.id) as { id: number } | undefined;
             if (mother) labMotherLists[lab.id] = mother.id;
@@ -1892,30 +1933,40 @@ router.get('/admin/bi-metrics', isAdmin, (req, res) => {
             LIMIT 10
         `).all();
 
-        // 2. Most used labs - Aggregated & normalized by uppercase lab name
-        const rawLabs = db.prepare(`
-            SELECT l.name as raw_name, COUNT(DISTINCT r.id) as count
-            FROM labs l
-            JOIN lab_package_lists lpl ON l.id = lpl.lab_id
-            JOIN receipt_items ri ON lpl.package_list_id = ri.package_list_id
-            JOIN receipts r ON ri.receipt_id = r.id
-            GROUP BY l.id, l.name
-        `).all() as { raw_name: string; count: number }[];
+        // 2. Most used labs - Normalized and aggregated so uppercase/deleted variants coalesce cleanly
+        const rawReceiptLabs = db.prepare(`
+            SELECT DISTINCT r.id as receipt_id, pl.name as list_name, l.name as lab_name
+            FROM receipts r
+            JOIN receipt_items ri ON r.id = ri.receipt_id
+            LEFT JOIN package_lists pl ON ri.package_list_id = pl.id
+            LEFT JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id
+            LEFT JOIN labs l ON lpl.lab_id = l.id
+        `).all() as { receipt_id: number; list_name?: string; lab_name?: string }[];
 
-        const labMap = new Map<string, number>();
-        for (const item of rawLabs) {
-            const cleanName = item.raw_name
-                .replace(/^\[DELETED\]\s*/i, '')
-                .replace(/_\d+$/, '')
-                .replace(/\s*\[M\]/i, '')
-                .trim()
-                .toUpperCase();
-            if (cleanName) {
-                labMap.set(cleanName, (labMap.get(cleanName) || 0) + item.count);
+        const countedReceiptsPerLab = new Map<string, Set<number>>();
+        for (const row of rawReceiptLabs) {
+            let lab = "APOLLO DIAGNOSTICS";
+            if (row.lab_name) {
+                lab = row.lab_name
+                    .replace(/^\[DELETED\]\s*/i, "")
+                    .replace(/_\d+$/, "")
+                    .replace(/\s*\[M\]/i, "")
+                    .trim()
+                    .toUpperCase();
+            } else if (row.list_name) {
+                if (/lupin/i.test(row.list_name)) lab = "LUPIN DIAGNOSTICS";
+                else if (/lal/i.test(row.list_name)) lab = "DR LAL";
+                else if (/thyrocare/i.test(row.list_name)) lab = "THYROCARE";
+                else if (/manipal/i.test(row.list_name)) lab = "MANIPAL TRUTEST";
+                else lab = "APOLLO DIAGNOSTICS";
             }
+
+            if (!countedReceiptsPerLab.has(lab)) countedReceiptsPerLab.set(lab, new Set<number>());
+            countedReceiptsPerLab.get(lab)!.add(row.receipt_id);
         }
-        const mostUsedLabs = Array.from(labMap.entries())
-            .map(([name, count]) => ({ name, count }))
+
+        const mostUsedLabs = Array.from(countedReceiptsPerLab.entries())
+            .map(([name, set]) => ({ name, count: set.size }))
             .sort((a, b) => b.count - a.count)
             .slice(0, 10);
 

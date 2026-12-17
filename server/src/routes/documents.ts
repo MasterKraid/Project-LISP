@@ -104,10 +104,33 @@ router.post('/receipts', isAuthenticated, (req, res) => {
 
             const customerId = handleCustomerData(payload.customer_data, acting_as_client_id || user.id);
 
-            const lab = db.prepare('SELECT logo_path FROM labs JOIN lab_package_lists lpl ON labs.id = lpl.lab_id WHERE lpl.package_list_id = ? LIMIT 1').get(payload.items[0].package_list_id) as Lab | undefined;
+            // Calculate Mother B2B Costs for items
+            let totalMotherCost = 0;
+            const itemsWithMotherCost = itemsWithB2B.map((item: any) => {
+                const resolved = resolveItemMotherCost({
+                    package_name: item.name,
+                    package_list_id: item.package_list_id,
+                    b2b_price: item.b2b_price,
+                    mrp: item.mrp
+                }, {
+                    b2b_cost: totalB2BCost,
+                    total_mrp: payload.total_mrp,
+                    amount_final: payload.amount_final
+                });
+                totalMotherCost += resolved.mother_cost;
+                return {
+                    ...item,
+                    mother_cost: resolved.mother_cost
+                };
+            });
+            if (totalMotherCost === 0 && totalB2BCost > 0) {
+                totalMotherCost = totalB2BCost;
+            }
 
-            const receiptResult = db.prepare(`INSERT INTO receipts (customer_id, branch_id, created_at, total_mrp, amount_final, amount_received, amount_due, payment_method, referred_by, notes, num_tests, logo_path, created_by_user_id, acting_as_client_id, b2b_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-                .run(customerId, branch.id, getISTDateTimeString(), payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, payload.num_tests || payload.items.length, lab?.logo_path, user.id, acting_as_client_id || null, totalB2BCost);
+            const lab = db.prepare('SELECT logo_path FROM labs JOIN lab_package_lists lpl ON labs.id = lpl.lab_id WHERE lpl.package_list_id = ? ORDER BY labs.is_deleted ASC, labs.id DESC LIMIT 1').get(payload.items[0].package_list_id) as Lab | undefined;
+
+            const receiptResult = db.prepare(`INSERT INTO receipts (customer_id, branch_id, created_at, total_mrp, amount_final, amount_received, amount_due, payment_method, referred_by, notes, num_tests, logo_path, created_by_user_id, acting_as_client_id, b2b_cost, mother_b2b_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                .run(customerId, branch.id, getISTDateTimeString(), payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, payload.num_tests || payload.items.length, lab?.logo_path, user.id, acting_as_client_id || null, totalB2BCost, totalMotherCost);
 
             const receiptId = receiptResult.lastInsertRowid;
 
@@ -122,8 +145,8 @@ router.post('/receipts', isAuthenticated, (req, res) => {
                 }
             }
 
-            const insertItem = db.prepare('INSERT INTO receipt_items (receipt_id, package_name, mrp, discount_percentage, package_list_id, b2b_price) VALUES (?, ?, ?, ?, ?, ?)');
-            itemsWithB2B.forEach((item: any) => insertItem.run(receiptId, item.name, item.mrp, item.discount, item.package_list_id || null, item.b2b_price || 0));
+            const insertItem = db.prepare('INSERT INTO receipt_items (receipt_id, package_name, mrp, discount_percentage, package_list_id, b2b_price, mother_cost) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            itemsWithMotherCost.forEach((item: any) => insertItem.run(receiptId, item.name, item.mrp, item.discount, item.package_list_id || null, item.b2b_price || 0, item.mother_cost || 0));
 
             let updatedUser: User | null = null;
             if (targetClientId !== -1) {
@@ -317,19 +340,42 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
                 }
             }
 
-            // 6. Replace receipt items
-            db.prepare('DELETE FROM receipt_items WHERE receipt_id = ?').run(receiptId);
-            const insertItem = db.prepare('INSERT INTO receipt_items (receipt_id, package_name, mrp, discount_percentage, package_list_id, b2b_price) VALUES (?, ?, ?, ?, ?, ?)');
-            itemsWithB2B.forEach((item: any) => insertItem.run(receiptId, item.name, item.mrp, isNaN(item.discount) ? 0 : item.discount, item.package_list_id || payload.package_list_id || null, item.b2b_price || 0));
+            // 6. Calculate Mother B2B Costs for items
+            let totalMotherCost = 0;
+            const itemsWithMotherCost = itemsWithB2B.map((item: any) => {
+                const resolved = resolveItemMotherCost({
+                    package_name: item.name,
+                    package_list_id: item.package_list_id || payload.package_list_id,
+                    b2b_price: item.b2b_price,
+                    mrp: item.mrp
+                }, {
+                    b2b_cost: newB2BCost,
+                    total_mrp: payload.total_mrp,
+                    amount_final: payload.amount_final
+                });
+                totalMotherCost += resolved.mother_cost;
+                return {
+                    ...item,
+                    mother_cost: resolved.mother_cost
+                };
+            });
+            if (totalMotherCost === 0 && newB2BCost > 0) {
+                totalMotherCost = newB2BCost;
+            }
 
-            // 7. Resolve lab logo
+            // 7. Replace receipt items
+            db.prepare('DELETE FROM receipt_items WHERE receipt_id = ?').run(receiptId);
+            const insertItem = db.prepare('INSERT INTO receipt_items (receipt_id, package_name, mrp, discount_percentage, package_list_id, b2b_price, mother_cost) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            itemsWithMotherCost.forEach((item: any) => insertItem.run(receiptId, item.name, item.mrp, isNaN(item.discount) ? 0 : item.discount, item.package_list_id || payload.package_list_id || null, item.b2b_price || 0, item.mother_cost || 0));
+
+            // 8. Resolve lab logo
             const lab = (payload.items && payload.items.length > 0 && payload.items[0].package_list_id)
-                ? db.prepare('SELECT logo_path FROM labs JOIN lab_package_lists lpl ON labs.id = lpl.lab_id WHERE lpl.package_list_id = ? LIMIT 1').get(payload.items[0].package_list_id) as Lab | undefined
+                ? db.prepare('SELECT logo_path FROM labs JOIN lab_package_lists lpl ON labs.id = lpl.lab_id WHERE lpl.package_list_id = ? ORDER BY labs.is_deleted ASC, labs.id DESC LIMIT 1').get(payload.items[0].package_list_id) as Lab | undefined
                 : undefined;
 
-            // 8. Update receipt metadata
-            db.prepare(`UPDATE receipts SET customer_id = ?, total_mrp = ?, amount_final = ?, amount_received = ?, amount_due = ?, payment_method = ?, referred_by = ?, notes = ?, num_tests = ?, logo_path = ?, acting_as_client_id = ?, b2b_cost = ? WHERE id = ?`)
-                .run(customerId, payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, payload.num_tests || (payload.items || []).length, lab?.logo_path || existingReceipt.logo_path, newTargetClientId !== -1 ? newTargetClientId : null, newB2BCost, receiptId);
+            // 9. Update receipt metadata
+            db.prepare(`UPDATE receipts SET customer_id = ?, total_mrp = ?, amount_final = ?, amount_received = ?, amount_due = ?, payment_method = ?, referred_by = ?, notes = ?, num_tests = ?, logo_path = ?, acting_as_client_id = ?, b2b_cost = ?, mother_b2b_cost = ? WHERE id = ?`)
+                .run(customerId, payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, payload.num_tests || (payload.items || []).length, lab?.logo_path || existingReceipt.logo_path, newTargetClientId !== -1 ? newTargetClientId : null, newB2BCost, totalMotherCost, receiptId);
 
             return db.prepare('SELECT * FROM receipts WHERE id = ?').get(receiptId) as Receipt;
         })();
@@ -385,7 +431,7 @@ router.get('/receipts/:id', isAuthenticated, (req, res) => {
         }
 
         const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(receipt.customer_id) as Customer;
-        const items = db.prepare('SELECT id, package_name, mrp, discount_percentage, package_list_id, b2b_price FROM receipt_items WHERE receipt_id = ?').all(req.params.id) as any[];
+        const items = db.prepare('SELECT id, package_name, mrp, discount_percentage, package_list_id, b2b_price, mother_cost FROM receipt_items WHERE receipt_id = ?').all(req.params.id) as any[];
         
         let targetClientId = -1;
         if (receipt.acting_as_client_id) {

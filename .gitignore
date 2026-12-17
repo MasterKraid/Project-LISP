@@ -38,6 +38,11 @@ desktop.ini
 *.sublime-workspace
 .atom/
 
+# Backups & Snapshots
+server/data_backup_*
+server/data/backup/
+*.bak*
+
 #extra
 node_modules/
 data/
@@ -52,9 +57,7 @@ Installation.md
 .vscode/settings.json
 .agents/workflows/post_code_check.md
 server/public
-server/data_backup_20260514_181516
 scratch/
 server/audit.log
 server/src/audit_wallets_dry_run.ts
-server/data_backup_20260906_230514
 todo.md

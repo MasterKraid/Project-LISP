@@ -23,6 +23,7 @@ export interface Branch {
 export interface PackageList {
     id: number;
     name: string;
+    parent_package_list_id?: number | null;
     package_count?: number;
     is_mother_ratelist?: boolean;
     missing_master_count?: number;

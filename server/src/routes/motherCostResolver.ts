@@ -15,8 +15,9 @@ export interface ReceiptContext {
 }
 
 // Prepared statements for production database singleton
-const getReceiptStmt = defaultDb.prepare('SELECT id, b2b_cost, total_mrp, amount_final FROM receipts WHERE id = ?');
-const getItemsStmt = defaultDb.prepare('SELECT id, package_name, package_list_id, b2b_price, mrp FROM receipt_items WHERE receipt_id = ?');
+const getReceiptStmt = defaultDb.prepare('SELECT id, b2b_cost, total_mrp, amount_final, mother_b2b_cost FROM receipts WHERE id = ?');
+const getItemsStmt = defaultDb.prepare('SELECT id, package_name, package_list_id, b2b_price, mrp, mother_cost FROM receipt_items WHERE receipt_id = ?');
+const getParentListStmt = defaultDb.prepare('SELECT parent_package_list_id FROM package_lists WHERE id = ?');
 
 const getAliasStmt = defaultDb.prepare(`
     SELECT mp.name as canonical_name, mp.code_name 
@@ -42,10 +43,41 @@ const getMotherListForLabStmt = defaultDb.prepare(`
     SELECT pl.id, pl.name 
     FROM package_lists pl 
     JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id 
+    JOIN labs l ON lpl.lab_id = l.id
     WHERE lpl.lab_id = ? 
       AND pl.name NOT LIKE '%from%' 
       AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
-    ORDER BY CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC 
+    ORDER BY 
+      l.is_deleted ASC,
+      CASE WHEN pl.name LIKE '[DELETED]%' THEN 1 ELSE 0 END ASC,
+      CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC,
+      pl.id DESC 
+    LIMIT 1
+`);
+
+const getDefaultActiveMotherStmt = defaultDb.prepare(`
+    SELECT pl.id 
+    FROM package_lists pl
+    JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id
+    JOIN labs l ON lpl.lab_id = l.id
+    WHERE l.is_deleted = 0
+      AND pl.name NOT LIKE '%from%'
+      AND pl.name NOT LIKE '[DELETED]%'
+      AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
+    ORDER BY 
+      CASE WHEN UPPER(l.name) LIKE '%APOLLO%' THEN 0 ELSE 1 END ASC,
+      pl.id DESC
+    LIMIT 1
+`);
+
+const getFallbackNonDeletedMotherStmt = defaultDb.prepare(`
+    SELECT pl.id FROM package_lists pl
+    WHERE pl.name NOT LIKE '%from%'
+      AND pl.name NOT LIKE '[DELETED]%'
+      AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
+    ORDER BY 
+      CASE WHEN UPPER(pl.name) LIKE '%APOLLO%' THEN 0 ELSE 1 END ASC,
+      pl.id DESC
     LIMIT 1
 `);
 
@@ -110,35 +142,76 @@ export function resolveItemMotherCost(
     // 4. Find Mother List for the item
     let targetMotherListId: number | null = null;
     if (item.package_list_id) {
-        const labRow = customDb ?
-            targetDb.prepare('SELECT lab_id FROM lab_package_lists WHERE package_list_id = ? LIMIT 1').get(item.package_list_id) :
-            getLabForListStmt.get(item.package_list_id) as { lab_id: number } | undefined;
-        if (labRow && labRow.lab_id) {
-            const motherListRow = customDb ?
-                targetDb.prepare(`
-                    SELECT pl.id, pl.name 
-                    FROM package_lists pl 
-                    JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id 
-                    WHERE lpl.lab_id = ? 
-                      AND pl.name NOT LIKE '%from%' 
-                      AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
-                    ORDER BY CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC 
-                    LIMIT 1
-                `).get(labRow.lab_id, labRow.lab_id) :
-                getMotherListForLabStmt.get(labRow.lab_id, labRow.lab_id) as { id: number; name: string } | undefined;
-            if (motherListRow) targetMotherListId = motherListRow.id;
+        // 4a. Highest Priority: Direct parent_package_list_id mapping
+        const parentRow = (customDb ?
+            targetDb.prepare('SELECT parent_package_list_id FROM package_lists WHERE id = ?').get(item.package_list_id) :
+            getParentListStmt.get(item.package_list_id)) as { parent_package_list_id?: number | null } | undefined;
+
+        if (parentRow && parentRow.parent_package_list_id) {
+            targetMotherListId = parentRow.parent_package_list_id;
+        }
+
+        // 4b. Secondary Priority: Mother list associated through lab assignment
+        if (!targetMotherListId) {
+            const labRow = customDb ?
+                targetDb.prepare('SELECT lab_id FROM lab_package_lists WHERE package_list_id = ? LIMIT 1').get(item.package_list_id) :
+                getLabForListStmt.get(item.package_list_id) as { lab_id: number } | undefined;
+            if (labRow && labRow.lab_id) {
+                const motherListRow = customDb ?
+                    targetDb.prepare(`
+                        SELECT pl.id, pl.name 
+                        FROM package_lists pl 
+                        JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id 
+                        JOIN labs l ON lpl.lab_id = l.id
+                        WHERE lpl.lab_id = ? 
+                          AND pl.name NOT LIKE '%from%' 
+                          AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
+                        ORDER BY 
+                          l.is_deleted ASC,
+                          CASE WHEN pl.name LIKE '[DELETED]%' THEN 1 ELSE 0 END ASC,
+                          CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC,
+                          pl.id DESC 
+                        LIMIT 1
+                    `).get(labRow.lab_id, labRow.lab_id) :
+                    getMotherListForLabStmt.get(labRow.lab_id, labRow.lab_id) as { id: number; name: string } | undefined;
+                if (motherListRow) targetMotherListId = motherListRow.id;
+            }
         }
     }
 
-    // Default to active Apollo Mother Ratelist if not found
+    // Default to active lab mother ratelist if not found (prioritizing active APOLLO DIAGNOSTICS)
     if (!targetMotherListId) {
-        const defaultMother = targetDb.prepare(`
-            SELECT id FROM package_lists 
-            WHERE name LIKE '%APOLLO%Mother Ratelist%' OR name LIKE '%Mother Ratelist%'
+        const defaultMother = (customDb ? targetDb.prepare(`
+            SELECT pl.id 
+            FROM package_lists pl
+            JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id
+            JOIN labs l ON lpl.lab_id = l.id
+            WHERE l.is_deleted = 0
+              AND pl.name NOT LIKE '%from%'
+              AND pl.name NOT LIKE '[DELETED]%'
+              AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
+            ORDER BY 
+              CASE WHEN UPPER(l.name) LIKE '%APOLLO%' THEN 0 ELSE 1 END ASC,
+              pl.id DESC
             LIMIT 1
-        `).get() as { id: number } | undefined;
+        `) : getDefaultActiveMotherStmt).get() as { id: number } | undefined;
+
         if (defaultMother) {
             targetMotherListId = defaultMother.id;
+        } else {
+            const fallbackMother = (customDb ? targetDb.prepare(`
+                SELECT pl.id FROM package_lists pl
+                WHERE pl.name NOT LIKE '%from%'
+                  AND pl.name NOT LIKE '[DELETED]%'
+                  AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
+                ORDER BY 
+                  CASE WHEN UPPER(pl.name) LIKE '%APOLLO%' THEN 0 ELSE 1 END ASC,
+                  pl.id DESC
+                LIMIT 1
+            `) : getFallbackNonDeletedMotherStmt).get() as { id: number } | undefined;
+            if (fallbackMother) {
+                targetMotherListId = fallbackMother.id;
+            }
         }
     }
 
@@ -186,12 +259,20 @@ export function resolveItemMotherCost(
         }
     }
 
-    // 6. If not found in target list, search other mother ratelists in DB (including legacy archived lists)
+    // 6. If not found in target list, search other mother ratelists in DB (strictly prioritizing active non-deleted lists first)
     if (motherPrice === null) {
         const otherMotherLists = targetDb.prepare(`
-            SELECT id FROM package_lists 
-            WHERE (name LIKE '%Mother Ratelist%' OR name LIKE '%[M]%')
-              AND id != ?
+            SELECT pl.id 
+            FROM package_lists pl
+            LEFT JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id
+            LEFT JOIN labs l ON lpl.lab_id = l.id
+            WHERE pl.name NOT LIKE '%from%'
+              AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
+              AND pl.id != ?
+            ORDER BY 
+              COALESCE(l.is_deleted, 1) ASC,
+              CASE WHEN pl.name LIKE '[DELETED]%' THEN 1 ELSE 0 END ASC,
+              pl.id DESC
         `).all(targetMotherListId || 0) as { id: number }[];
 
         for (const ml of otherMotherLists) {
@@ -249,17 +330,25 @@ export function getReceiptMotherB2BCost(receiptId: number, customDb?: any): numb
     try {
         const targetDb = customDb || defaultDb;
         const receipt = (customDb ?
-            targetDb.prepare('SELECT id, b2b_cost, total_mrp, amount_final FROM receipts WHERE id = ?').get(receiptId) :
-            getReceiptStmt.get(receiptId)) as ReceiptContext | undefined;
+            targetDb.prepare('SELECT id, b2b_cost, total_mrp, amount_final, mother_b2b_cost FROM receipts WHERE id = ?').get(receiptId) :
+            getReceiptStmt.get(receiptId)) as (ReceiptContext & { mother_b2b_cost?: number }) | undefined;
+
+        if (receipt && typeof receipt.mother_b2b_cost === 'number' && receipt.mother_b2b_cost > 0) {
+            return receipt.mother_b2b_cost;
+        }
 
         const items = (customDb ?
-            targetDb.prepare('SELECT id, package_name, package_list_id, b2b_price, mrp FROM receipt_items WHERE receipt_id = ?').all(receiptId) :
-            getItemsStmt.all(receiptId)) as ItemToResolve[];
+            targetDb.prepare('SELECT id, package_name, package_list_id, b2b_price, mrp, mother_cost FROM receipt_items WHERE receipt_id = ?').all(receiptId) :
+            getItemsStmt.all(receiptId)) as (ItemToResolve & { mother_cost?: number })[];
 
         let total = 0;
         for (const it of items) {
-            const res = resolveItemMotherCost(it, receipt, targetDb);
-            total += res.mother_cost;
+            if (typeof it.mother_cost === 'number' && it.mother_cost > 0) {
+                total += it.mother_cost;
+            } else {
+                const res = resolveItemMotherCost(it, receipt, targetDb);
+                total += res.mother_cost;
+            }
         }
         if (total === 0 && receipt && receipt.b2b_cost && receipt.b2b_cost > 0) {
             total = receipt.b2b_cost;
