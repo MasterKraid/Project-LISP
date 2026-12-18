@@ -128,14 +128,11 @@ const ClientRatelist: React.FC = () => {
             const ctx = canvas.getContext('2d');
             if (!ctx) throw new Error('Canvas unavailable');
 
-            // Background
+            // Clean minimal white background
             ctx.fillStyle = '#ffffff';
             ctx.fillRect(0, 0, width, height);
 
-            // Header bar
-            ctx.fillStyle = '#0f172a';
-            ctx.fillRect(0, 0, width, 115);
-
+            // Clean light header (no heavy dark block)
             let textStartX = 36;
             if (selectedLab?.logo_path) {
                 try {
@@ -146,29 +143,35 @@ const ClientRatelist: React.FC = () => {
                         i.onerror = reject;
                         i.src = selectedLab.logo_path!;
                     });
-                    ctx.fillStyle = '#ffffff';
-                    ctx.fillRect(30, 22, 72, 72);
-                    ctx.drawImage(img, 34, 26, 64, 64);
-                    textStartX = 118;
+                    ctx.drawImage(img, 36, 26, 56, 56);
+                    textStartX = 106;
                 } catch { /* fallback without logo image */ }
             }
 
-            ctx.fillStyle = '#94a3b8';
-            ctx.font = 'bold 12px sans-serif';
-            ctx.fillText('TEST ESTIMATE & RATE SUMMARY', textStartX, 46);
+            ctx.fillStyle = '#64748b';
+            ctx.font = '600 12px sans-serif';
+            ctx.fillText('Rate Summary', textStartX, 46);
 
-            ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 24px sans-serif';
-            ctx.fillText(selectedLab?.name || 'Laboratory Quotation', textStartX, 78);
+            ctx.fillStyle = '#0f172a';
+            ctx.font = 'bold 22px sans-serif';
+            ctx.fillText(selectedLab?.name || 'Test Rates', textStartX, 74);
+
+            // Header divider line
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.moveTo(30, 100);
+            ctx.lineTo(width - 30, 100);
+            ctx.stroke();
 
             // Table Header
-            let y = headerHeight;
-            ctx.fillStyle = '#f1f5f9';
+            let y = headerHeight - 18;
+            ctx.fillStyle = '#f8fafc';
             ctx.fillRect(30, y, width - 60, tableHeaderHeight);
-            ctx.fillStyle = '#475569';
+            ctx.fillStyle = '#64748b';
             ctx.font = 'bold 12px sans-serif';
             ctx.fillText('#', 46, y + 26);
-            ctx.fillText('TEST / PACKAGE NAME', 86, y + 26);
+            ctx.fillText('Test Name', 86, y + 26);
             ctx.textAlign = 'right';
             ctx.fillText('MRP', width - 48, y + 26);
             ctx.textAlign = 'left';
@@ -178,11 +181,11 @@ const ClientRatelist: React.FC = () => {
             // Rows
             calculations.selectedPackages.forEach((pkg, idx) => {
                 if (idx % 2 === 1) {
-                    ctx.fillStyle = '#f8fafc';
+                    ctx.fillStyle = '#fafbfc';
                     ctx.fillRect(30, y, width - 60, rowHeight);
                 }
-                ctx.fillStyle = '#64748b';
-                ctx.font = 'bold 13px monospace';
+                ctx.fillStyle = '#94a3b8';
+                ctx.font = '600 13px sans-serif';
                 ctx.fillText(`${idx + 1}`, 46, y + 24);
 
                 ctx.fillStyle = '#1e293b';
@@ -196,44 +199,54 @@ const ClientRatelist: React.FC = () => {
                 ctx.fillText(`₹${pkg.mrp.toFixed(0)}`, width - 48, y + 24);
                 ctx.textAlign = 'left';
 
+                ctx.strokeStyle = '#f1f5f9';
+                ctx.lineWidth = 1;
+                ctx.beginPath();
+                ctx.moveTo(30, y + rowHeight);
+                ctx.lineTo(width - 30, y + rowHeight);
+                ctx.stroke();
+
                 y += rowHeight;
             });
 
-            // Footer Totals Box
+            // Clean light footer summary box
             y += 18;
-            const boxH = hasCustomPayable ? 128 : 92;
-            ctx.fillStyle = '#0f172a';
+            const boxH = hasCustomPayable ? 124 : 88;
+            ctx.fillStyle = '#f8fafc';
             ctx.fillRect(30, y, width - 60, boxH);
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(30, y, width - 60, boxH);
 
-            ctx.fillStyle = '#cbd5e1';
+            ctx.fillStyle = '#475569';
             ctx.font = '600 15px sans-serif';
-            ctx.fillText('Total MRP', 54, y + 34);
+            ctx.fillText('Total MRP', 54, y + 32);
             ctx.textAlign = 'right';
-            ctx.fillStyle = '#ffffff';
+            ctx.fillStyle = '#0f172a';
             ctx.font = 'bold 16px sans-serif';
-            ctx.fillText(`₹${calculations.totalMrp.toFixed(0)}`, width - 54, y + 34);
+            ctx.fillText(`₹${calculations.totalMrp.toFixed(0)}`, width - 54, y + 32);
 
             if (hasCustomPayable) {
                 ctx.textAlign = 'left';
-                ctx.fillStyle = '#f87171';
-                ctx.font = 'bold 15px sans-serif';
-                ctx.fillText('Discount', 54, y + 68);
+                ctx.fillStyle = '#e11d48';
+                ctx.font = '600 15px sans-serif';
+                ctx.fillText('Discount', 54, y + 64);
                 ctx.textAlign = 'right';
-                ctx.fillText(`- ₹${shareDiscount.toFixed(0)}`, width - 54, y + 68);
+                ctx.fillText(`- ₹${shareDiscount.toFixed(0)}`, width - 54, y + 64);
 
                 ctx.textAlign = 'left';
-                ctx.fillStyle = '#34d399';
-                ctx.font = 'bold 20px sans-serif';
-                ctx.fillText('Payable Amount', 54, y + 106);
+                ctx.fillStyle = '#047857';
+                ctx.font = 'bold 19px sans-serif';
+                ctx.fillText('Payable', 54, y + 102);
                 ctx.textAlign = 'right';
-                ctx.fillText(`₹${parsedPayable!.toFixed(0)}`, width - 54, y + 106);
+                ctx.fillText(`₹${parsedPayable!.toFixed(0)}`, width - 54, y + 102);
             } else {
                 ctx.textAlign = 'left';
-                ctx.fillStyle = '#34d399';
-                ctx.font = 'bold 20px sans-serif';
-                ctx.fillText('Payable', 54, y + 72);
+                ctx.fillStyle = '#047857';
+                ctx.font = 'bold 19px sans-serif';
+                ctx.fillText('Payable', 54, y + 68);
                 ctx.textAlign = 'right';
-                ctx.fillText(`₹${calculations.totalMrp.toFixed(0)}`, width - 54, y + 72);
+                ctx.fillText(`₹${calculations.totalMrp.toFixed(0)}`, width - 54, y + 68);
             }
             ctx.textAlign = 'left';
 
@@ -265,61 +278,119 @@ const ClientRatelist: React.FC = () => {
     };
 
     const handleShareAsPdf = () => {
-        const win = window.open('', '_blank', 'width=850,height=950');
-        if (!win) {
-            alert('Please allow pop-ups to export PDF.');
-            return;
-        }
-        const logoHtml = selectedLab?.logo_path
-            ? `<img src="${selectedLab.logo_path}" alt="Lab Logo" style="height:56px;max-width:120px;object-fit:contain;background:#fff;padding:4px;border-radius:8px;" />`
+        const logoUrl = selectedLab?.logo_path
+            ? new URL(selectedLab.logo_path, window.location.origin).href
             : '';
+        const logoHtml = logoUrl
+            ? `<img id="labLogoImg" src="${logoUrl}" alt="Lab Logo" style="height:44px;width:44px;object-fit:contain;border-radius:6px;" />`
+            : '';
+        const todayText = new Date().toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+
         const rowsHtml = calculations.selectedPackages.map((pkg, i) => `
-            <tr style="border-bottom:1px solid #e2e8f0;">
-                <td style="padding:10px 12px;color:#64748b;font-family:monospace;">${i + 1}</td>
-                <td style="padding:10px 12px;color:#0f172a;font-weight:600;">${pkg.name}</td>
-                <td style="padding:10px 12px;text-align:right;font-weight:700;">₹${pkg.mrp.toFixed(0)}</td>
+            <tr style="border-bottom:1px solid #f1f5f9;">
+                <td style="padding:9px 10px;color:#94a3b8;font-size:12px;">${i + 1}</td>
+                <td style="padding:9px 10px;color:#1e293b;font-size:13px;">${pkg.name}</td>
+                <td style="padding:9px 10px;text-align:right;font-weight:600;color:#0f172a;font-size:13px;white-space:nowrap;">₹${pkg.mrp.toFixed(0)}</td>
             </tr>
         `).join('');
+
         const totalsHtml = hasCustomPayable
             ? `
-                <div style="display:flex;justify-content:space-between;margin-bottom:8px;color:#cbd5e1;"><span>Total MRP</span><strong>₹${calculations.totalMrp.toFixed(0)}</strong></div>
-                <div style="display:flex;justify-content:space-between;margin-bottom:8px;color:#f87171;"><span>Discount</span><strong>- ₹${shareDiscount.toFixed(0)}</strong></div>
-                <div style="display:flex;justify-content:space-between;font-size:20px;color:#34d399;border-top:1px solid #334155;padding-top:10px;"><strong>Payable Amount</strong><strong>₹${parsedPayable!.toFixed(0)}</strong></div>
+                <div style="display:flex;justify-content:space-between;padding:4px 0;color:#475569;font-size:13px;"><span>Total MRP</span><strong>₹${calculations.totalMrp.toFixed(0)}</strong></div>
+                <div style="display:flex;justify-content:space-between;padding:4px 0;color:#e11d48;font-size:13px;"><span>Discount</span><strong>- ₹${shareDiscount.toFixed(0)}</strong></div>
+                <div style="display:flex;justify-content:space-between;padding-top:8px;margin-top:6px;border-top:1px solid #e2e8f0;font-size:17px;color:#047857;"><strong>Payable</strong><strong>₹${parsedPayable!.toFixed(0)}</strong></div>
               `
             : `
-                <div style="display:flex;justify-content:space-between;margin-bottom:8px;color:#cbd5e1;"><span>Total MRP</span><strong>₹${calculations.totalMrp.toFixed(0)}</strong></div>
-                <div style="display:flex;justify-content:space-between;font-size:20px;color:#34d399;border-top:1px solid #334155;padding-top:10px;"><strong>Payable</strong><strong>₹${calculations.totalMrp.toFixed(0)}</strong></div>
+                <div style="display:flex;justify-content:space-between;padding:4px 0;color:#475569;font-size:13px;"><span>Total MRP</span><strong>₹${calculations.totalMrp.toFixed(0)}</strong></div>
+                <div style="display:flex;justify-content:space-between;padding-top:8px;margin-top:6px;border-top:1px solid #e2e8f0;font-size:17px;color:#047857;"><strong>Payable</strong><strong>₹${calculations.totalMrp.toFixed(0)}</strong></div>
               `;
 
-        win.document.write(`
+        const html = `
+            <!DOCTYPE html>
             <html>
-                <head><title>${selectedLab?.name || 'Ratelist'} Quotation</title></head>
-                <body style="font-family:system-ui,-apple-system,sans-serif;padding:24px;max-width:760px;margin:0 auto;color:#0f172a;">
-                    <div style="background:#0f172a;color:#fff;padding:20px 24px;border-radius:14px;display:flex;align-items:center;gap:16px;margin-bottom:20px;">
-                        ${logoHtml}
-                        <div>
-                            <div style="font-size:11px;letter-spacing:1.5px;text-transform:uppercase;color:#94a3b8;font-weight:700;">Test Rate Summary</div>
-                            <div style="font-size:22px;font-weight:800;">${selectedLab?.name || 'Laboratory Quotation'}</div>
+                <head>
+                    <meta charset="utf-8" />
+                    <title>${selectedLab?.name || 'Test Rates'}</title>
+                    <style>
+                        @page { size: A4; margin: 16mm; }
+                        * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+                        body { font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; margin: 0; color: #0f172a; background: #fff; }
+                    </style>
+                </head>
+                <body>
+                    <div style="max-width:720px;margin:0 auto;">
+                        <div style="padding-bottom:14px;border-bottom:2px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px;">
+                            <div style="display:flex;align-items:center;gap:12px;">
+                                ${logoHtml}
+                                <div>
+                                    <div style="font-size:18px;font-weight:700;color:#0f172a;">${selectedLab?.name || 'Test Rates'}</div>
+                                    <div style="font-size:12px;color:#64748b;">Rate Summary</div>
+                                </div>
+                            </div>
+                            <div style="text-align:right;font-size:12px;color:#64748b;">
+                                <div>${calculations.count} Tests</div>
+                                <div>${todayText}</div>
+                            </div>
+                        </div>
+                        <table style="width:100%;border-collapse:collapse;">
+                            <thead>
+                                <tr style="border-bottom:1px solid #cbd5e1;">
+                                    <th style="padding:8px 10px;text-align:left;width:36px;font-size:11px;color:#64748b;font-weight:600;">#</th>
+                                    <th style="padding:8px 10px;text-align:left;font-size:11px;color:#64748b;font-weight:600;">Test Name</th>
+                                    <th style="padding:8px 10px;text-align:right;font-size:11px;color:#64748b;font-weight:600;">MRP</th>
+                                </tr>
+                            </thead>
+                            <tbody>${rowsHtml}</tbody>
+                        </table>
+                        <div style="margin-top:18px;margin-left:auto;max-width:280px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 16px;">
+                            ${totalsHtml}
                         </div>
                     </div>
-                    <table style="width:100%;border-collapse:collapse;font-size:13px;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
-                        <thead style="background:#f8fafc;color:#475569;text-transform:uppercase;font-size:11px;">
-                            <tr>
-                                <th style="padding:10px 12px;text-align:left;width:40px;">#</th>
-                                <th style="padding:10px 12px;text-align:left;">Test / Package</th>
-                                <th style="padding:10px 12px;text-align:right;">MRP</th>
-                            </tr>
-                        </thead>
-                        <tbody>${rowsHtml}</tbody>
-                    </table>
-                    <div style="background:#0f172a;color:#fff;padding:18px 22px;border-radius:14px;margin-top:20px;">
-                        ${totalsHtml}
-                    </div>
-                    <script>window.onload = function() { window.print(); };</script>
                 </body>
             </html>
-        `);
-        win.document.close();
+        `;
+
+        // Use a hidden iframe so no blank/about:blank page is ever opened
+        const iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        iframe.style.opacity = '0';
+        iframe.style.pointerEvents = 'none';
+        document.body.appendChild(iframe);
+
+        const doc = iframe.contentDocument || iframe.contentWindow?.document;
+        if (!doc || !iframe.contentWindow) {
+            document.body.removeChild(iframe);
+            alert('Could not prepare PDF.');
+            return;
+        }
+
+        doc.open();
+        doc.write(html);
+        doc.close();
+
+        const triggerPrint = () => {
+            try {
+                iframe.contentWindow?.focus();
+                iframe.contentWindow?.print();
+            } finally {
+                setTimeout(() => {
+                    if (iframe.parentNode) document.body.removeChild(iframe);
+                }, 1500);
+            }
+        };
+
+        const imgEl = doc.getElementById('labLogoImg') as HTMLImageElement | null;
+        if (imgEl && !imgEl.complete) {
+            imgEl.onload = () => setTimeout(triggerPrint, 80);
+            imgEl.onerror = () => setTimeout(triggerPrint, 80);
+        } else {
+            setTimeout(triggerPrint, 120);
+        }
         setIsShareModalOpen(false);
     };
 

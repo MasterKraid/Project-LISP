@@ -1,16 +1,18 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import PageHeader from '../../components/PageHeader';
 import ChoiceModal from '../../components/ChoiceModal';
 import { apiService } from '../../services/api';
-import { DirectoryEntry, LabReport, Document } from '../../types';
+import { DirectoryEntry, LabReport, Document, FormattedCustomer } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 
 const CACHE_TTL_MS = 2 * 60 * 1000;
 const directoryCache = new Map<string, { entries: DirectoryEntry[]; timestamp: number }>();
+const clientReportsCache = new Map<number, { customers: FormattedCustomer[]; reports: LabReport[]; receipts: Document[]; timestamp: number }>();
 
 export const clearDirectoryCache = () => {
     directoryCache.clear();
+    clientReportsCache.clear();
 };
 
 const toISODateLocal = (d: Date): string => {
@@ -38,21 +40,34 @@ const getPresetRange = (preset: 'today' | '7d' | 'month' | 'all'): { from: strin
 
 const ViewDirectory: React.FC = () => {
     const { user } = useAuth();
+    const location = useLocation();
     const isClient = user?.role === 'CLIENT';
     const isAdmin = user?.role === 'ADMIN';
 
-    // Default date range: Last 7 Days for fast initial load
-    const initialRange = useMemo(() => getPresetRange('7d'), []);
+    const urlSearchQuery = useMemo(() => new URLSearchParams(location.search).get('q') || '', [location.search]);
+
+    // Default date range: All Dates when opened with ?q=... filter, else Last 7 Days
+    const initialRange = useMemo(() => getPresetRange(urlSearchQuery ? 'all' : '7d'), [urlSearchQuery]);
     const [fromDate, setFromDate] = useState<string>(initialRange.from);
     const [toDate, setToDate] = useState<string>(initialRange.to);
-    const [activePreset, setActivePreset] = useState<'today' | '7d' | 'month' | 'all' | 'custom'>('7d');
+    const [activePreset, setActivePreset] = useState<'today' | '7d' | 'month' | 'all' | 'custom'>(urlSearchQuery ? 'all' : '7d');
 
     const [entries, setEntries] = useState<DirectoryEntry[]>([]);
+    const [clientCustomers, setClientCustomers] = useState<FormattedCustomer[]>([]);
     const [clientReports, setClientReports] = useState<LabReport[]>([]);
     const [clientReceipts, setClientReceipts] = useState<Document[]>([]);
     const [fromCache, setFromCache] = useState(false);
     const [isLoading, setIsLoading] = useState(true);
-    const [searchTerm, setSearchTerm] = useState('');
+    const [searchTerm, setSearchTerm] = useState(urlSearchQuery);
+
+    useEffect(() => {
+        if (urlSearchQuery) {
+            setSearchTerm(urlSearchQuery);
+            setActivePreset('all');
+            setFromDate('');
+            setToDate('');
+        }
+    }, [urlSearchQuery]);
 
     // Modal state for Patient Details, Billing & Reports Upload/View
     const [selectedEntry, setSelectedEntry] = useState<DirectoryEntry | null>(null);
@@ -82,10 +97,22 @@ const ViewDirectory: React.FC = () => {
         setIsLoading(true);
         try {
             if (isClient) {
-                const [reps, rcpts] = await Promise.all([
+                const cached = !bypassCache ? clientReportsCache.get(user.id) : undefined;
+                if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
+                    setClientCustomers(cached.customers);
+                    setClientReports(cached.reports);
+                    setClientReceipts(cached.receipts);
+                    setFromCache(true);
+                    setIsLoading(false);
+                    return;
+                }
+                const [custs, reps, rcpts] = await Promise.all([
+                    apiService.getAllCustomers(),
                     apiService.getReportsClient(),
                     apiService.getReceipts()
                 ]);
+                clientReportsCache.set(user.id, { customers: custs, reports: reps, receipts: rcpts, timestamp: Date.now() });
+                setClientCustomers(custs);
                 setClientReports(reps);
                 setClientReceipts(rcpts);
                 setFromCache(false);
@@ -138,7 +165,7 @@ const ViewDirectory: React.FC = () => {
         );
     }, [entries, searchTerm]);
 
-    // Client View Reports helpers
+    // Client View Reports helpers (strictly 1 row per customer)
     const clientReceiptsByCustomerId = useMemo(() => {
         const map: Record<number, Document[]> = {};
         clientReceipts.forEach(r => {
@@ -150,35 +177,126 @@ const ViewDirectory: React.FC = () => {
         return map;
     }, [clientReceipts]);
 
-    const filteredClientReports = useMemo(() => {
+    const clientReportsByCustomerId = useMemo(() => {
+        const map: Record<number, LabReport[]> = {};
+        clientReports.forEach(rep => {
+            if (rep.customer_id) {
+                if (!map[rep.customer_id]) map[rep.customer_id] = [];
+                map[rep.customer_id].push(rep);
+            }
+        });
+        return map;
+    }, [clientReports]);
+
+    const filteredClientCustomerRows = useMemo(() => {
         const q = searchTerm.toLowerCase().trim();
-        let list = [...clientReports];
-        if (fromDate || toDate) {
-            list = list.filter(rep => {
-                const raw = (rep.uploaded_at || '').split(' | ')[0];
-                const parts = raw.split('/');
-                if (parts.length !== 3) return true;
-                const iso = `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
-                if (fromDate && iso < fromDate) return false;
-                if (toDate && iso > toDate) return false;
-                return true;
+        const parseDDMMYYYY = (str?: string): string => {
+            if (!str) return '';
+            const raw = str.split(' | ')[0].split(' ')[0];
+            const parts = raw.split('/');
+            if (parts.length !== 3) return '';
+            return `${parts[2]}-${parts[1].padStart(2, '0')}-${parts[0].padStart(2, '0')}`;
+        };
+
+        // Build 1 entry per customer (merging customer list + any reports whose customer might be absent)
+        const custMap = new Map<number, DirectoryEntry>();
+        for (const c of clientCustomers) {
+            const custReps = clientReportsByCustomerId[c.id] || [];
+            const custRcpts = clientReceiptsByCustomerId[c.id] || [];
+            const latestRcpt = custRcpts[0];
+            const latestRep = custReps[0];
+            custMap.set(c.id, {
+                row_key: `cust-${c.id}`,
+                receipt_id: latestRcpt?.id || null,
+                display_doc_id: latestRcpt?.display_doc_id || null,
+                display_date: latestRep ? (latestRep.uploaded_at || '').split(' | ')[0] : c.display_created_at,
+                receipt_amount_final: latestRcpt?.amount_final ?? null,
+                display_amount: latestRcpt?.display_amount || null,
+                total_mrp: latestRcpt?.total_mrp ?? null,
+                b2b_cost: latestRcpt?.b2b_cost ?? null,
+                num_tests: latestRcpt?.num_tests || 0,
+                lab_name: latestRcpt?.lab_name || 'N/A',
+                customer_id: c.id,
+                display_customer_id: c.display_id,
+                customer_name: c.prefix ? `${c.prefix} ${c.name}` : c.name,
+                mobile: c.mobile,
+                email: c.email,
+                dob_formatted: c.dob_formatted,
+                display_age: c.display_age,
+                gender: c.gender,
+                display_created_at: c.display_created_at,
+                reports: custReps,
+                report_count: custReps.length,
+                unread_report_count: custReps.filter(r => !r.is_read).length
             });
         }
+        // Fallback if any report references a customer not returned in clientCustomers
+        for (const rep of clientReports) {
+            if (rep.customer_id && !custMap.has(rep.customer_id)) {
+                const custReps = clientReportsByCustomerId[rep.customer_id] || [rep];
+                const custRcpts = clientReceiptsByCustomerId[rep.customer_id] || [];
+                const latestRcpt = custRcpts[0];
+                custMap.set(rep.customer_id, {
+                    row_key: `cust-${rep.customer_id}`,
+                    receipt_id: latestRcpt?.id || null,
+                    display_doc_id: latestRcpt?.display_doc_id || null,
+                    display_date: (rep.uploaded_at || '').split(' | ')[0],
+                    receipt_amount_final: latestRcpt?.amount_final ?? null,
+                    display_amount: latestRcpt?.display_amount || null,
+                    total_mrp: latestRcpt?.total_mrp ?? null,
+                    b2b_cost: latestRcpt?.b2b_cost ?? null,
+                    num_tests: latestRcpt?.num_tests || 0,
+                    lab_name: latestRcpt?.lab_name || 'N/A',
+                    customer_id: rep.customer_id,
+                    display_customer_id: `CUST-${String(rep.customer_id).padStart(10, '0')}`,
+                    customer_name: rep.customer_name,
+                    dob_formatted: 'N/A',
+                    display_age: 'N/A',
+                    display_created_at: (rep.uploaded_at || '').split(' | ')[0],
+                    reports: custReps,
+                    report_count: custReps.length,
+                    unread_report_count: custReps.filter(r => !r.is_read).length
+                });
+            }
+        }
+
+        let rows = Array.from(custMap.values());
+
+        if (fromDate || toDate) {
+            rows = rows.filter(row => {
+                const candidateDates: string[] = [];
+                (row.reports || []).forEach(rep => {
+                    const iso = parseDDMMYYYY(rep.uploaded_at);
+                    if (iso) candidateDates.push(iso);
+                });
+                const custIso = parseDDMMYYYY(row.display_created_at);
+                if (custIso) candidateDates.push(custIso);
+                (clientReceiptsByCustomerId[row.customer_id] || []).forEach(rcpt => {
+                    const rIso = parseDDMMYYYY(rcpt.display_date);
+                    if (rIso) candidateDates.push(rIso);
+                });
+                if (candidateDates.length === 0) return true;
+                return candidateDates.some(iso => (!fromDate || iso >= fromDate) && (!toDate || iso <= toDate));
+            });
+        }
+
         if (q) {
-            list = list.filter(r =>
-                r.customer_name.toLowerCase().includes(q) ||
-                (r.category || '').toLowerCase().includes(q) ||
-                (r.uploaded_at || '').toLowerCase().includes(q) ||
-                (r.customer_id && `CUST-${String(r.customer_id).padStart(10, '0')}`.toLowerCase().includes(q))
+            rows = rows.filter(row =>
+                row.customer_name.toLowerCase().includes(q) ||
+                row.display_customer_id.toLowerCase().includes(q) ||
+                (row.mobile || '').toLowerCase().includes(q) ||
+                (clientReceiptsByCustomerId[row.customer_id] || []).some(rcpt => (rcpt.display_doc_id || '').toLowerCase().includes(q)) ||
+                (row.reports || []).some(rep => (rep.category || '').toLowerCase().includes(q))
             );
         }
-        list.sort((a, b) => {
-            if (!a.is_read && b.is_read) return -1;
-            if (a.is_read && !b.is_read) return 1;
-            return b.id - a.id;
+
+        rows.sort((a, b) => {
+            if (a.unread_report_count > 0 && b.unread_report_count === 0) return -1;
+            if (a.unread_report_count === 0 && b.unread_report_count > 0) return 1;
+            return b.customer_id - a.customer_id;
         });
-        return list;
-    }, [clientReports, searchTerm, fromDate, toDate]);
+        return rows;
+    }, [clientCustomers, clientReports, clientReportsByCustomerId, clientReceiptsByCustomerId, searchTerm, fromDate, toDate]);
 
     const isReportUnblocked = useMemo(() => {
         if (!user) return true;
@@ -228,7 +346,8 @@ const ViewDirectory: React.FC = () => {
             document.body.removeChild(a);
 
             if (isClient && !report.is_read) {
-                loadDirectory(true);
+                clearDirectoryCache();
+                setClientReports(prev => prev.map(r => r.id === report.id ? { ...r, is_read: true } : r));
                 setModalReports(prev => prev.map(r => r.id === report.id ? { ...r, is_read: true } : r));
             }
         } catch (err) {
@@ -246,7 +365,8 @@ const ViewDirectory: React.FC = () => {
         if (isClient && !report.is_read) {
             try {
                 await apiService.markReportAsRead(report.id);
-                loadDirectory(true);
+                clearDirectoryCache();
+                setClientReports(prev => prev.map(r => r.id === report.id ? { ...r, is_read: true } : r));
                 setModalReports(prev => prev.map(r => r.id === report.id ? { ...r, is_read: true } : r));
             } catch (err) {
                 console.error(err);
@@ -279,8 +399,30 @@ const ViewDirectory: React.FC = () => {
 
     const selectedCustomerEntries = useMemo(() => {
         if (!selectedEntry) return [];
+        if (isClient) {
+            return (clientReceiptsByCustomerId[selectedEntry.customer_id] || []).map(r => ({
+                row_key: `rcpt-${r.id}`,
+                receipt_id: r.id,
+                display_doc_id: r.display_doc_id,
+                display_date: (r.display_date || '').split(' ')[0],
+                receipt_amount_final: r.amount_final ?? null,
+                display_amount: r.display_amount,
+                total_mrp: r.total_mrp ?? null,
+                b2b_cost: r.b2b_cost ?? null,
+                num_tests: r.num_tests || 0,
+                lab_name: r.lab_name || 'N/A',
+                customer_id: selectedEntry.customer_id,
+                display_customer_id: selectedEntry.display_customer_id,
+                customer_name: selectedEntry.customer_name,
+                dob_formatted: selectedEntry.dob_formatted,
+                display_age: selectedEntry.display_age,
+                display_created_at: selectedEntry.display_created_at,
+                report_count: 0,
+                unread_report_count: 0
+            } as DirectoryEntry));
+        }
         return entries.filter(e => e.customer_id === selectedEntry.customer_id && e.receipt_id !== null);
-    }, [entries, selectedEntry]);
+    }, [entries, selectedEntry, isClient, clientReceiptsByCustomerId]);
 
     const handleTriggerCategoryUpload = (category: string) => {
         targetUploadCatRef.current = category;
@@ -449,17 +591,15 @@ const ViewDirectory: React.FC = () => {
                                 aria-label="To Date"
                             />
                         </div>
-                        {!isClient && (
-                            <button
-                                type="button"
-                                onClick={() => loadDirectory(true)}
-                                className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-blue-50 hover:text-blue-600 text-slate-600 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
-                                title="Force live reload bypassing cache"
-                            >
-                                <i className={`fa-solid fa-rotate ${isLoading ? 'fa-spin' : ''}`}></i>
-                                <span>{fromCache ? 'Cached' : 'Live'}</span>
-                            </button>
-                        )}
+                        <button
+                            type="button"
+                            onClick={() => loadDirectory(true)}
+                            className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-blue-50 hover:text-blue-600 text-slate-600 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                            title="Force live reload bypassing cache"
+                        >
+                            <i className={`fa-solid fa-rotate ${isLoading ? 'fa-spin' : ''}`}></i>
+                            <span>{fromCache ? 'Cached' : 'Live'}</span>
+                        </button>
                     </div>
 
                     <div className="search-container w-full lg:w-80 bg-white shadow-sm">
@@ -468,20 +608,20 @@ const ViewDirectory: React.FC = () => {
                             type="search"
                             value={searchTerm}
                             onChange={e => setSearchTerm(e.target.value)}
-                            placeholder={isClient ? 'Search by Patient, Category, Date...' : 'Search Receipt, Patient, ID, Mobile...'}
+                            placeholder={isClient ? 'Search by Receipt, Patient, Category, Date...' : 'Search Receipt, Patient, ID, Mobile...'}
                             className="search-input"
                         />
                     </div>
                 </div>
 
-                {/* CLIENT VIEW: View Reports */}
+                {/* CLIENT VIEW: View Reports (1 entry per customer, click opens 4-category modal) */}
                 {isClient ? (
                     <fieldset className="border-2 border-gray-300 p-4 md:p-6 rounded-xl min-w-0">
                         <legend className="px-3 flex items-center gap-2">
                             <div className="w-7 h-7 rounded bg-gray-800 flex items-center justify-center text-white shadow-sm">
                                 <i className="fa-solid fa-file-medical text-xs"></i>
                             </div>
-                            <span className="text-base md:text-lg font-bold text-gray-800 uppercase tracking-tight">My Lab Reports</span>
+                            <span className="text-base md:text-lg font-bold text-gray-800 uppercase tracking-tight">My Lab Reports ({filteredClientCustomerRows.length})</span>
                         </legend>
 
                         <div className="overflow-x-auto rounded-lg border border-gray-200">
@@ -489,51 +629,69 @@ const ViewDirectory: React.FC = () => {
                                 <thead className="bg-gray-50">
                                     <tr>
                                         <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Patient Details</th>
-                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Category</th>
+                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Reports</th>
                                         <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Receipt Ref</th>
-                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Uploaded At</th>
+                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Date</th>
                                         <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Status</th>
-                                        <th className="py-3 px-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Actions</th>
+                                        <th className="py-3 px-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Open</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100 text-sm">
                                     {isLoading ? (
                                         <tr><td colSpan={6} className="text-center py-12 text-gray-400 italic text-sm">Synchronizing your reports...</td></tr>
-                                    ) : filteredClientReports.length === 0 ? (
-                                        <tr><td colSpan={6} className="text-center py-12 text-gray-400 italic text-sm">No lab reports found.</td></tr>
+                                    ) : filteredClientCustomerRows.length === 0 ? (
+                                        <tr><td colSpan={6} className="text-center py-12 text-gray-400 italic text-sm">No patients / reports found.</td></tr>
                                     ) : (
-                                        filteredClientReports.map(report => {
-                                            const custReceipts = report.customer_id ? (clientReceiptsByCustomerId[report.customer_id] || []) : [];
-                                            const linkedReceipt = custReceipts[0];
+                                        filteredClientCustomerRows.map(row => {
+                                            const hasUnseen = row.unread_report_count > 0;
                                             return (
                                                 <tr
-                                                    key={report.id}
-                                                    onClick={() => handleViewReport(report)}
+                                                    key={row.row_key}
+                                                    onClick={() => handleOpenEntryModal(row)}
                                                     className="hover:bg-slate-50 border-b border-slate-100 cursor-pointer transition-colors"
                                                 >
                                                     <td className="py-3 px-4">
-                                                        <div className="font-bold text-gray-800 text-sm">{report.customer_name}</div>
-                                                        {report.customer_id && (
-                                                            <div className="text-[10px] text-gray-400 font-mono italic">
-                                                                CUST-{String(report.customer_id).padStart(10, '0')}
-                                                            </div>
-                                                        )}
+                                                        <div className="flex items-center gap-2">
+                                                            <span className="font-bold text-gray-800 text-sm">{row.customer_name}</span>
+                                                            {hasUnseen && (
+                                                                <span
+                                                                    className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-red-600 text-white font-extrabold text-[9px] shrink-0 animate-pulse"
+                                                                    title="Unread Report"
+                                                                >
+                                                                    !
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="text-[10px] text-gray-400 font-mono italic">
+                                                            {row.display_customer_id}
+                                                        </div>
                                                     </td>
                                                     <td className="py-3 px-4">
-                                                        <span className="inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold bg-indigo-50 text-indigo-700 border border-indigo-150">
-                                                            {report.category || 'Standard'}
+                                                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-xs font-bold border ${
+                                                            hasUnseen
+                                                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                                : row.report_count > 0
+                                                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-100'
+                                                                    : 'bg-slate-50 text-slate-400 border-slate-200'
+                                                        }`}>
+                                                            <i className="fa-solid fa-file-medical text-[10px]"></i>
+                                                            <span>{row.report_count} File{row.report_count === 1 ? '' : 's'}</span>
                                                         </span>
                                                     </td>
                                                     <td className="py-3 px-4">
-                                                        {linkedReceipt ? (
-                                                            <span className="font-mono text-xs font-bold text-indigo-600">{linkedReceipt.display_doc_id}</span>
+                                                        {row.display_doc_id ? (
+                                                            <span className="font-mono text-xs font-bold text-indigo-600">{row.display_doc_id}</span>
                                                         ) : (
                                                             <span className="text-xs text-gray-400 font-mono italic">N/A</span>
                                                         )}
                                                     </td>
-                                                    <td className="py-3 px-4 text-xs font-semibold text-gray-500">{report.uploaded_at}</td>
+                                                    <td className="py-3 px-4 text-xs font-semibold text-gray-500">{row.display_date}</td>
                                                     <td className="py-3 px-4">
-                                                        {!report.is_read ? (
+                                                        {row.report_count === 0 ? (
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
+                                                                Pending
+                                                            </span>
+                                                        ) : hasUnseen ? (
                                                             <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black bg-rose-50 text-rose-600 border border-rose-200 animate-pulse">
                                                                 Unread
                                                             </span>
@@ -544,30 +702,14 @@ const ViewDirectory: React.FC = () => {
                                                         )}
                                                     </td>
                                                     <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                                                        <div className="flex gap-2 justify-end">
-                                                            <button
-                                                                onClick={() => handleViewReport(report)}
-                                                                className={`w-8 h-8 flex items-center justify-center rounded border transition-all ${
-                                                                    isReportViewBlocked
-                                                                        ? 'bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200'
-                                                                        : 'bg-slate-50 text-slate-600 hover:bg-indigo-600 hover:text-white border-slate-200'
-                                                                }`}
-                                                                title={isReportViewBlocked ? 'Viewing Locked' : 'View PDF'}
-                                                            >
-                                                                <i className={`fa-solid ${isReportViewBlocked ? 'fa-lock' : 'fa-eye'} text-xs`}></i>
-                                                            </button>
-                                                            <button
-                                                                onClick={() => handleDownloadReport(report)}
-                                                                className={`w-8 h-8 flex items-center justify-center rounded border transition-all ${
-                                                                    isReportViewBlocked
-                                                                        ? 'bg-slate-100 text-slate-400 cursor-not-allowed border-slate-200'
-                                                                        : 'bg-slate-50 text-slate-600 hover:bg-green-600 hover:text-white border-slate-200'
-                                                                }`}
-                                                                title={isReportViewBlocked ? 'Download Locked' : 'Download PDF'}
-                                                            >
-                                                                <i className={`fa-solid ${isReportViewBlocked ? 'fa-lock' : 'fa-download'} text-xs`}></i>
-                                                            </button>
-                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleOpenEntryModal(row)}
+                                                            className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
+                                                        >
+                                                            <i className={`fa-solid ${isReportViewBlocked ? 'fa-lock' : 'fa-folder-open'} text-[10px]`}></i>
+                                                            <span>Reports</span>
+                                                        </button>
                                                     </td>
                                                 </tr>
                                             );
@@ -875,17 +1017,31 @@ const ViewDirectory: React.FC = () => {
                                             );
                                         }
 
+                                        const pastelColors = {
+                                            indigo: isReportViewBlocked ? 'bg-slate-50 border-slate-200 text-slate-500' : 'bg-indigo-50 border-indigo-200 text-indigo-900 hover:bg-indigo-100/70 shadow-sm',
+                                            amber: isReportViewBlocked ? 'bg-slate-50 border-slate-200 text-slate-500' : 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100/70 shadow-sm',
+                                            emerald: isReportViewBlocked ? 'bg-slate-50 border-slate-200 text-slate-500' : 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100/70 shadow-sm',
+                                            slate: isReportViewBlocked ? 'bg-slate-50 border-slate-200 text-slate-500' : 'bg-slate-100/90 border-slate-200 text-slate-800 hover:bg-slate-200/80 shadow-sm'
+                                        }[cat.color];
+
+                                        const iconColor = {
+                                            indigo: isReportViewBlocked ? 'text-slate-400' : 'text-indigo-600',
+                                            amber: isReportViewBlocked ? 'text-slate-400' : 'text-amber-600',
+                                            emerald: isReportViewBlocked ? 'text-slate-400' : 'text-emerald-600',
+                                            slate: isReportViewBlocked ? 'text-slate-400' : 'text-slate-600'
+                                        }[cat.color];
+
                                         return (
                                             <div
                                                 key={cat.id}
                                                 onDragOver={(e) => { if (isAdmin) e.preventDefault(); }}
                                                 onDrop={(e) => { if (isAdmin) handleModalDrop(e, cat.id); }}
                                                 onClick={() => handleViewReport(files[0])}
-                                                className="border rounded-2xl p-4 transition-all text-center space-y-2 flex flex-col items-center justify-center min-h-[120px] bg-indigo-50/50 border-indigo-100 text-indigo-900 cursor-pointer"
+                                                className={`border rounded-2xl p-3 sm:p-4 transition-all text-center space-y-2 flex flex-col items-center justify-center min-h-[120px] ${pastelColors} cursor-pointer`}
                                             >
-                                                <div className="w-full flex items-center justify-between">
-                                                    <div className="w-8 h-8 rounded-full bg-white shadow-sm flex items-center justify-center">
-                                                        <i className={`fa-solid ${cat.icon} text-xs`}></i>
+                                                <div className="relative w-full flex items-center justify-center">
+                                                    <div className={`w-9 h-9 rounded-full bg-white shadow-sm flex items-center justify-center ${iconColor}`}>
+                                                        <i className={`fa-solid ${cat.icon} text-sm`}></i>
                                                     </div>
                                                     {isAdmin && (
                                                         <button
@@ -895,7 +1051,7 @@ const ViewDirectory: React.FC = () => {
                                                                 handleTriggerCategoryUpload(cat.id);
                                                             }}
                                                             disabled={isUploading}
-                                                            className="px-2 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[9px] font-black uppercase flex items-center gap-1"
+                                                            className="absolute right-0 top-0 px-2 py-0.5 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[9px] font-black uppercase flex items-center gap-1 cursor-pointer"
                                                         >
                                                             <i className={`fa-solid ${isUploading ? 'fa-spinner fa-spin' : 'fa-cloud-arrow-up'} text-[8px]`}></i>
                                                             <span>{isUploading ? 'Uploading...' : 'Upload'}</span>
@@ -908,22 +1064,70 @@ const ViewDirectory: React.FC = () => {
                                                 </div>
                                                 <div className="w-full mt-2 space-y-1.5" onClick={(e) => e.stopPropagation()}>
                                                     {files.map(report => (
-                                                        <div key={report.id} className="bg-white p-1.5 rounded-lg text-[10px] text-slate-800 font-bold flex items-center justify-between gap-1 shadow-sm">
-                                                            <span className="truncate">{report.uploaded_at.split(' | ')[0]}</span>
-                                                            <div className="flex gap-1 shrink-0">
-                                                                <button onClick={() => handleViewReport(report)} className="w-5 h-5 flex items-center justify-center rounded bg-slate-50 hover:bg-indigo-600 hover:text-white" title="View PDF">
-                                                                    <i className="fa-solid fa-eye text-[8px]"></i>
-                                                                </button>
-                                                                <button onClick={() => handleDownloadReport(report)} className="w-5 h-5 flex items-center justify-center rounded bg-slate-50 hover:bg-green-600 hover:text-white" title="Download PDF">
-                                                                    <i className="fa-solid fa-download text-[8px]"></i>
-                                                                </button>
-                                                                {isAdmin && (
-                                                                    <button onClick={() => handleDeleteModalReport(report.id)} className="w-5 h-5 flex items-center justify-center rounded bg-slate-50 hover:bg-red-600 hover:text-white text-slate-400" title="Delete Report">
-                                                                        <i className="fa-solid fa-trash-can text-[8px]"></i>
-                                                                    </button>
+                                                        isClient ? (
+                                                            <div key={report.id} className="relative bg-white/95 p-1.5 sm:p-2 rounded-xl border border-white/70 shadow-sm">
+                                                                {!report.is_read && (
+                                                                    <span className="absolute -top-1.5 -left-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-red-600 text-white font-extrabold text-[10px] shadow-sm border border-white animate-pulse z-10" title="Unread Report">!</span>
                                                                 )}
+                                                                <div className="grid grid-cols-2 gap-1.5 sm:gap-2 w-full">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleViewReport(report)}
+                                                                        className={`h-11 sm:h-12 px-1.5 flex items-center justify-center gap-1 sm:gap-1.5 rounded-lg border text-[11px] sm:text-xs font-bold transition-all cursor-pointer min-w-0 ${
+                                                                            isReportViewBlocked
+                                                                                ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                                                                : 'bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-600 hover:text-white active:scale-95'
+                                                                        }`}
+                                                                        title={isReportViewBlocked ? 'Viewing Locked' : 'View PDF'}
+                                                                    >
+                                                                        <i className={`fa-solid ${isReportViewBlocked ? 'fa-lock' : 'fa-eye'} text-sm sm:text-base shrink-0`}></i>
+                                                                        <span className="hidden sm:inline truncate">View</span>
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleDownloadReport(report)}
+                                                                        className={`h-11 sm:h-12 px-1.5 flex items-center justify-center gap-1 sm:gap-1.5 rounded-lg border text-[11px] sm:text-xs font-bold transition-all cursor-pointer min-w-0 ${
+                                                                            isReportViewBlocked
+                                                                                ? 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+                                                                                : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-600 hover:text-white active:scale-95'
+                                                                        }`}
+                                                                        title={isReportViewBlocked ? 'Download Locked' : 'Download PDF'}
+                                                                    >
+                                                                        <i className={`fa-solid ${isReportViewBlocked ? 'fa-lock' : 'fa-download'} text-sm sm:text-base shrink-0`}></i>
+                                                                        <span className="hidden sm:inline truncate">Download</span>
+                                                                    </button>
+                                                                </div>
                                                             </div>
-                                                        </div>
+                                                        ) : (
+                                                            <div key={report.id} className="bg-white p-1.5 rounded-lg text-[10px] text-slate-800 font-bold flex items-center justify-between gap-1 shadow-sm">
+                                                                <div className="truncate flex items-center gap-1">
+                                                                    <span className="truncate">{report.uploaded_at.split(' | ')[0]}</span>
+                                                                </div>
+                                                                <div className="flex gap-1 shrink-0">
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleViewReport(report)}
+                                                                        className="w-5 h-5 flex items-center justify-center rounded bg-slate-50 hover:bg-indigo-600 hover:text-white cursor-pointer"
+                                                                        title="View PDF"
+                                                                    >
+                                                                        <i className="fa-solid fa-eye text-[8px]"></i>
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleDownloadReport(report)}
+                                                                        className="w-5 h-5 flex items-center justify-center rounded bg-slate-50 hover:bg-green-600 hover:text-white cursor-pointer"
+                                                                        title="Download PDF"
+                                                                    >
+                                                                        <i className="fa-solid fa-download text-[8px]"></i>
+                                                                    </button>
+                                                                    {isAdmin && (
+                                                                        <button type="button" onClick={() => handleDeleteModalReport(report.id)} className="w-5 h-5 flex items-center justify-center rounded bg-slate-50 hover:bg-red-600 hover:text-white text-slate-400 cursor-pointer" title="Delete Report">
+                                                                            <i className="fa-solid fa-trash-can text-[8px]"></i>
+                                                                        </button>
+                                                                    )}
+                                                                </div>
+                                                            </div>
+                                                        )
                                                     ))}
                                                 </div>
                                             </div>

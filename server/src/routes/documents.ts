@@ -652,7 +652,10 @@ router.get('/transactions', isAuthenticated, (req, res) => {
                     total_profit += (item.mrp || 0) - b2b_price;
                     return { name: item.package_name, mrp: item.mrp, b2b_price };
                 });
-                return { ...tx, items: itemsWithB2B, customer_id: receipt?.customer_id, customer_name: receipt?.customer_name, mrp: receipt?.total_mrp, total_profit };
+                const reports = receipt?.customer_id
+                    ? db.prepare(`SELECT id, category, uploaded_at, is_read FROM lab_reports WHERE customer_id = ? ORDER BY id DESC`).all(receipt.customer_id) as any[]
+                    : [];
+                return { ...tx, items: itemsWithB2B, customer_id: receipt?.customer_id, customer_name: receipt?.customer_name, mrp: receipt?.total_mrp, total_profit, reports };
             }
             return tx;
         });

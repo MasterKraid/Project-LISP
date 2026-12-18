@@ -197,13 +197,14 @@ const TransactionHistoryPage: React.FC = () => {
                                                         {rawTime && (
                                                             <p className="text-xs text-gray-500">{formatTime12h(rawTime)}</p>
                                                         )}
-                                                        {tx.type === 'RECEIPT_DEDUCTION' && (
-                                                            <div className="pt-1">
+                                                        {tx.type === 'RECEIPT_DEDUCTION' && tx.receipt_id && (
+                                                            <div className="pt-1.5">
                                                                 <Link
-                                                                    to="/customers"
-                                                                    className="text-xs font-semibold text-blue-600 hover:text-blue-800 underline"
+                                                                    to={`/customers?q=${encodeURIComponent(receiptLabel)}`}
+                                                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 text-[11px] font-bold transition-colors"
                                                                 >
-                                                                    View Reports
+                                                                    <i className="fa-solid fa-file-medical text-[10px]"></i>
+                                                                    View Report
                                                                 </Link>
                                                             </div>
                                                         )}

@@ -118,6 +118,7 @@ export interface Transaction {
     customer_name?: string;
     mrp?: number;
     total_profit?: number;
+    reports?: Array<{ id: number; category?: string; uploaded_at: string; is_read: boolean | number }>;
 }
 
 export interface NewUserRequest {

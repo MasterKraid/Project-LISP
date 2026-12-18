@@ -14,11 +14,16 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
     const [isSharing, setIsSharing] = useState(false);
     const [loadedSettings, setLoadedSettings] = useState<AdminSettings | null>(null);
     const [customAmount, setCustomAmount] = useState<string>('500');
+    const [extraAmount, setExtraAmount] = useState<string>('0');
 
     useEffect(() => {
         if (isOpen && client) {
             const due = (client.wallet_balance || 0) < 0 ? Math.abs(client.wallet_balance) : 0;
-            setCustomAmount(due > 0 ? due.toFixed(2) : '500');
+            if (due > 0) {
+                setExtraAmount('0');
+            } else {
+                setCustomAmount('500');
+            }
         }
     }, [isOpen, client?.id, client?.wallet_balance]);
 
@@ -36,8 +41,10 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
     const clientBalance = client.wallet_balance || 0;
     const dueAmount = clientBalance < 0 ? Math.abs(clientBalance) : 0;
     const isZeroBalance = clientBalance === 0;
-    const parsedCustom = parseFloat(customAmount);
-    const effectiveAmount = !isNaN(parsedCustom) && parsedCustom > 0 ? parsedCustom : dueAmount;
+    const parsedExtra = Math.max(0, parseFloat(extraAmount) || 0);
+    const parsedCustom = Math.max(0, parseFloat(customAmount) || 0);
+    const effectiveAmount = dueAmount > 0 ? dueAmount + parsedExtra : parsedCustom;
+    const isOverQrLimit = effectiveAmount > 2000;
 
     const upiId = activeSettings?.upi_id || '';
     const orgName = activeSettings?.organization_name || activeSettings?.org_name || 'N/A';
@@ -145,8 +152,13 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                         <div className="flex justify-between items-end pt-2 border-t border-slate-200/80">
                             <div>
                                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
-                                    {dueAmount > 0 ? 'Outstanding Due Amount' : 'Wallet Balance / Recharge'}
+                                    {dueAmount > 0 ? 'Total Payable (Due + Extra)' : 'Wallet Recharge Amount'}
                                 </span>
+                                {dueAmount > 0 && (
+                                    <span className="text-[11px] text-slate-500 font-semibold">
+                                        Due: ₹{dueAmount.toFixed(2)}{parsedExtra > 0 ? ` + Extra: ₹${parsedExtra.toFixed(2)}` : ''}
+                                    </span>
+                                )}
                                 {isZeroBalance && (
                                     <span className="text-xs text-amber-600 font-medium">Balance is ₹0.00</span>
                                 )}
@@ -157,58 +169,98 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                         </div>
 
                         <div className="pt-2 mt-2 border-t border-slate-200/60 space-y-2">
-                            <div className="flex items-center justify-between gap-2">
-                                <label htmlFor="customUpiAmount" className="text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
-                                    Customise Amount (₹):
-                                </label>
-                                <input
-                                    id="customUpiAmount"
-                                    type="number"
-                                    min="1"
-                                    step="0.01"
-                                    value={customAmount}
-                                    onChange={(e) => setCustomAmount(e.target.value)}
-                                    placeholder={dueAmount > 0 ? dueAmount.toFixed(2) : '500'}
-                                    className="w-32 px-2.5 py-1 text-right text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
-                                />
-                            </div>
-                            <div className="flex items-center justify-between gap-1.5 flex-wrap">
-                                <span className="text-[10px] font-bold text-slate-400 uppercase">
-                                    {dueAmount > 0 ? 'Due + Extra:' : 'Preset:'}
-                                </span>
-                                <div className="flex gap-1.5 flex-wrap">
-                                    {dueAmount > 0 && (
-                                        <button
-                                            type="button"
-                                            onClick={() => setCustomAmount(dueAmount.toFixed(2))}
-                                            className={`px-2 py-1 text-[11px] font-bold rounded-lg border transition-all ${
-                                                Math.abs(effectiveAmount - dueAmount) < 0.01
-                                                    ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
-                                                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
-                                            }`}
-                                        >
-                                            Due Only
-                                        </button>
-                                    )}
-                                    {['200', '500', '1000', '2000'].map((amt) => {
-                                        const targetAmt = dueAmount > 0 ? (dueAmount + parseFloat(amt)).toFixed(2) : amt;
-                                        return (
+                            {dueAmount > 0 ? (
+                                <>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <label htmlFor="customUpiExtra" className="text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                                            Add Extra Top-Up (₹):
+                                        </label>
+                                        <input
+                                            id="customUpiExtra"
+                                            type="number"
+                                            min="0"
+                                            step="1"
+                                            value={extraAmount}
+                                            onChange={(e) => {
+                                                const v = e.target.value;
+                                                if (v === '' || parseFloat(v) >= 0) setExtraAmount(v);
+                                            }}
+                                            placeholder="0"
+                                            className="w-32 px-2.5 py-1 text-right text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        />
+                                    </div>
+                                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                        <span className="text-[10px] font-bold text-slate-400 uppercase">Due + Extra:</span>
+                                        <div className="flex gap-1.5 flex-wrap">
                                             <button
-                                                key={amt}
                                                 type="button"
-                                                onClick={() => setCustomAmount(targetAmt)}
+                                                onClick={() => setExtraAmount('0')}
                                                 className={`px-2 py-1 text-[11px] font-bold rounded-lg border transition-all ${
-                                                    customAmount === targetAmt
-                                                        ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                                    parsedExtra === 0
+                                                        ? 'bg-rose-600 text-white border-rose-600 shadow-xs'
                                                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
                                                 }`}
                                             >
-                                                {dueAmount > 0 ? `+₹${amt}` : `₹${amt}`}
+                                                Due Only
                                             </button>
-                                        );
-                                    })}
-                                </div>
-                            </div>
+                                            {['200', '500', '1000'].map((amt) => (
+                                                <button
+                                                    key={amt}
+                                                    type="button"
+                                                    onClick={() => setExtraAmount(amt)}
+                                                    className={`px-2 py-1 text-[11px] font-bold rounded-lg border transition-all ${
+                                                        extraAmount === amt
+                                                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                                    }`}
+                                                >
+                                                    +₹{amt}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </>
+                            ) : (
+                                <>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <label htmlFor="customUpiAmount" className="text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
+                                            Customise Amount (₹):
+                                        </label>
+                                        <input
+                                            id="customUpiAmount"
+                                            type="number"
+                                            min="1"
+                                            step="1"
+                                            value={customAmount}
+                                            onChange={(e) => {
+                                                const v = e.target.value;
+                                                if (v === '' || parseFloat(v) >= 0) setCustomAmount(v);
+                                            }}
+                                            placeholder="500"
+                                            className="w-32 px-2.5 py-1 text-right text-xs font-bold text-slate-800 bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                                        />
+                                    </div>
+                                    <div className="flex items-center justify-between gap-1.5 flex-wrap">
+                                        <span className="text-[10px] font-bold text-slate-400 uppercase">Preset:</span>
+                                        <div className="flex gap-1.5 flex-wrap">
+                                            {['200', '500', '1000'].map((amt) => (
+                                                <button
+                                                    key={amt}
+                                                    type="button"
+                                                    onClick={() => setCustomAmount(amt)}
+                                                    className={`px-2 py-1 text-[11px] font-bold rounded-lg border transition-all ${
+                                                        customAmount === amt
+                                                            ? 'bg-blue-600 text-white border-blue-600 shadow-xs'
+                                                            : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-100'
+                                                    }`}
+                                                >
+                                                    ₹{amt}
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </div>
+                                </>
+                            )}
                         </div>
                     </div>
 
@@ -222,9 +274,23 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                         </div>
                     )}
 
+                    {isOverQrLimit && (
+                        <div className="p-3 bg-amber-50 border border-amber-300 rounded-xl text-left flex items-start gap-2.5">
+                            <i className="fa-solid fa-triangle-exclamation text-amber-600 mt-0.5 text-sm shrink-0"></i>
+                            <div className="text-xs text-amber-900 leading-relaxed font-semibold">
+                                Amounts above ₹2,000 cannot be paid via QR code. Please contact admin.
+                            </div>
+                        </div>
+                    )}
+
                     {/* QR Code Container */}
                     <div className="flex flex-col items-center justify-center p-3 bg-white rounded-2xl border-2 border-dashed border-slate-200 shadow-inner">
-                        {qrUrl ? (
+                        {isOverQrLimit ? (
+                            <div className="w-56 h-56 flex flex-col items-center justify-center text-rose-600 text-xs px-4">
+                                <i className="fa-solid fa-ban text-4xl mb-2 text-rose-400"></i>
+                                <span className="font-bold">QR payment limit is ₹2,000. Please reduce extra amount or contact admin.</span>
+                            </div>
+                        ) : qrUrl ? (
                             <img
                                 src={qrUrl}
                                 alt="UPI QR Code"
@@ -236,7 +302,9 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                                 <span>UPI ID not configured</span>
                             </div>
                         )}
-                        <p className="text-[11px] text-slate-400 font-semibold mt-2">Scan with Google Pay, PhonePe, Paytm, or BHIM</p>
+                        {!isOverQrLimit && (
+                            <p className="text-[11px] text-slate-400 font-semibold mt-2">Scan with Google Pay, PhonePe, Paytm, or BHIM</p>
+                        )}
                     </div>
 
                     {/* UPI Details & Copy */}
@@ -259,7 +327,7 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                         <button
                             type="button"
                             onClick={handleShareImage}
-                            disabled={!qrUrl || isSharing}
+                            disabled={!qrUrl || isSharing || isOverQrLimit}
                             className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                         >
                             <i className={`fa-solid ${isSharing ? 'fa-spinner fa-spin' : 'fa-share-nodes'}`}></i>
