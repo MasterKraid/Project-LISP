@@ -14,9 +14,15 @@ const PageHeader: React.FC<{ title: string, subtitle?: React.ReactNode, showBack
         if (user && (user.role === 'ADMIN' || user.master_data_entry)) {
             apiService.getClientWallets().then(data => {
                 setClients(data);
+                if (actingAsClient) {
+                    const fresh = data.find(c => c.id === actingAsClient.id);
+                    if (fresh && fresh.wallet_balance !== actingAsClient.wallet_balance) {
+                        setActingAsClient(fresh);
+                    }
+                }
             });
         }
-    }, [user]);
+    }, [user, actingAsClient?.id, actingAsClient?.wallet_balance]);
 
     const getDashboardLink = () => {
         if (!user) return "/";
@@ -59,7 +65,14 @@ const PageHeader: React.FC<{ title: string, subtitle?: React.ReactNode, showBack
                                 />
                             </div>
                             {actingAsClient && (
-                                <span className="text-[10px] font-black text-indigo-700 bg-indigo-100 border border-indigo-200 px-2 py-0.5 rounded-full shrink-0" title="Active Client Wallet Balance">
+                                <span
+                                    className={`text-[10px] font-black border px-2 py-0.5 rounded-full shrink-0 ${
+                                        (actingAsClient.wallet_balance || 0) > 0
+                                            ? 'text-emerald-700 bg-emerald-100 border-emerald-200'
+                                            : 'text-rose-700 bg-rose-100 border-rose-200'
+                                    }`}
+                                    title="Active Client Wallet Balance"
+                                >
                                     ₹{(actingAsClient.wallet_balance || 0).toFixed(2)}
                                 </span>
                             )}

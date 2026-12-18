@@ -114,8 +114,52 @@ export interface Transaction {
     notes?: string;
     receipt_id?: number;
     items?: TransactionItem[];
+    customer_id?: number;
     customer_name?: string;
+    mrp?: number;
     total_profit?: number;
+}
+
+export interface NewUserRequest {
+    id: number;
+    name: string;
+    email: string;
+    requested_labs: string;
+    lab_names?: string[];
+    min_monthly_volume?: string;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    created_at: string;
+}
+
+export interface DirectoryEntry {
+    row_key: string;
+    receipt_id: number | null;
+    display_doc_id: string | null;
+    display_date: string;
+    receipt_amount_final: number | null;
+    display_amount: string | null;
+    total_mrp: number | null;
+    b2b_cost: number | null;
+    num_tests: number;
+    referred_by?: string;
+    lab_name?: string;
+    created_by_user?: string;
+    customer_id: number;
+    display_customer_id: string;
+    customer_name: string;
+    mobile?: string;
+    email?: string;
+    dob_formatted: string;
+    display_age: string;
+    gender?: 'Male' | 'Female';
+    display_created_at: string;
+    origin_name?: string;
+    origin_uid?: number | string;
+    origin_type?: string;
+    creator_name?: string;
+    reports?: LabReport[];
+    report_count: number;
+    unread_report_count: number;
 }
 
 export interface Receipt {

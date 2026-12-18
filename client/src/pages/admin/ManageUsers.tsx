@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import PageHeader from '../../components/PageHeader';
 import CleanSelect from '../../components/CleanSelect';
 import { apiService } from '../../services/api';
-import { User, Branch, PackageList, Lab } from '../../types';
+import { User, Branch, PackageList, Lab, NewUserRequest } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 import RateListAccessModal from '../../components/RateListAccessModal';
 
@@ -13,7 +13,15 @@ const ManageUsers: React.FC = () => {
     const [branches, setBranches] = useState<Branch[]>([]);
     const [packageLists, setPackageLists] = useState<PackageList[]>([]);
     const [labs, setLabs] = useState<Lab[]>([]);
+    const [pendingRequests, setPendingRequests] = useState<NewUserRequest[]>([]);
     const [isLoading, setIsLoading] = useState(true);
+
+    // Approve Request Modal State
+    const [approvingReq, setApprovingReq] = useState<NewUserRequest | null>(null);
+    const [approveBranchId, setApproveBranchId] = useState('');
+    const [approveAlias, setApproveAlias] = useState('');
+    const [approveLists, setApproveLists] = useState<Set<number>>(new Set());
+    const [isApproveListModalOpen, setIsApproveListModalOpen] = useState(false);
 
     // Modal State
     const [isAccessModalOpen, setIsAccessModalOpen] = useState(false);
@@ -38,16 +46,18 @@ const ManageUsers: React.FC = () => {
     const fetchData = async () => {
         setIsLoading(true);
         try {
-            const [usersData, branchesData, listsData, labsData] = await Promise.all([
+            const [usersData, branchesData, listsData, labsData, reqsData] = await Promise.all([
                 apiService.getUsers(),
                 apiService.getBranches(),
                 apiService.getPackageLists(),
-                apiService.getLabs()
+                apiService.getLabs(),
+                apiService.getNewUserRequests().catch(() => [])
             ]);
             setUsers(usersData);
             setBranches(branchesData);
             setPackageLists(listsData);
             setLabs(labsData);
+            setPendingRequests(reqsData.filter(r => r.status === 'PENDING'));
         } catch (error) {
             console.error("Failed to fetch data for user management", error);
         } finally {
@@ -103,6 +113,35 @@ const ManageUsers: React.FC = () => {
         }
     };
 
+    const handleRejectRequest = async (reqItem: NewUserRequest) => {
+        if (!window.confirm(`Reject B2B access request from ${reqItem.name} (${reqItem.email})?`)) return;
+        try {
+            await apiService.rejectNewUserRequest(reqItem.id);
+            fetchData();
+        } catch (err: any) {
+            alert(`Failed to reject request: ${err.message || err}`);
+        }
+    };
+
+    const handleConfirmApprove = async (e: React.FormEvent) => {
+        e.preventDefault();
+        if (!approvingReq || !approveBranchId) {
+            alert('Please select a branch.');
+            return;
+        }
+        try {
+            await apiService.approveNewUserRequest(approvingReq.id, {
+                branchId: parseInt(approveBranchId, 10),
+                assigned_list_ids: Array.from(approveLists),
+                alias: approveAlias.trim() || approvingReq.name
+            });
+            setApprovingReq(null);
+            fetchData();
+        } catch (err: any) {
+            alert(`Failed to approve request: ${err.message || err}`);
+        }
+    };
+
     const getBranchName = (id: number) => branches.find(b => b.id === id)?.name || 'N/A';
 
     const getRoleBadge = (role: string) => {
@@ -119,6 +158,84 @@ const ManageUsers: React.FC = () => {
         <div className="p-3 sm:p-6 max-w-7xl mx-auto space-y-6">
             <div className="bg-white p-4 sm:p-6 rounded-xl shadow-sm border border-gray-200">
                 <PageHeader title="User Management" showActingAs={false} />
+
+                {/* Pending B2B User Requests */}
+                <fieldset className={`border-2 p-4 md:p-6 rounded-xl mb-8 ${pendingRequests.length > 0 ? 'border-amber-300 bg-amber-50/20' : 'border-gray-200'}`}>
+                    <legend className="px-3 flex items-center gap-2">
+                        <div className="w-7 h-7 rounded bg-amber-500 flex items-center justify-center text-white shadow-sm">
+                            <i className="fa-solid fa-user-clock text-xs"></i>
+                        </div>
+                        <span className="text-base md:text-lg font-bold text-gray-800 uppercase tracking-tight md:tracking-normal">
+                            Pending Requests
+                        </span>
+                        {pendingRequests.length > 0 && (
+                            <span className="bg-amber-600 text-white text-[10px] font-black px-2 py-0.5 rounded-full">
+                                {pendingRequests.length}
+                            </span>
+                        )}
+                    </legend>
+                    {pendingRequests.length === 0 ? (
+                        <p className="text-xs text-gray-400 italic py-2">No pending B2B code requests right now.</p>
+                    ) : (
+                        <div className="overflow-x-auto rounded-lg border border-amber-200 bg-white">
+                            <table className="w-full min-w-[760px] divide-y divide-gray-200 text-sm">
+                                <thead className="bg-amber-50/60">
+                                    <tr>
+                                        <th className="py-2.5 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest">Applicant</th>
+                                        <th className="py-2.5 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest">Gmail / ID</th>
+                                        <th className="py-2.5 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest">Requested Labs</th>
+                                        <th className="py-2.5 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest">Min Monthly Vol.</th>
+                                        <th className="py-2.5 px-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest">Decision</th>
+                                    </tr>
+                                </thead>
+                                <tbody className="divide-y divide-gray-100">
+                                    {pendingRequests.map(reqItem => (
+                                        <tr key={reqItem.id} className="hover:bg-amber-50/30">
+                                            <td className="py-3 px-4 font-bold text-gray-800">
+                                                {reqItem.name}
+                                                <div className="text-[10px] text-gray-400 font-mono font-normal">{reqItem.created_at.split(' | ')[0]}</div>
+                                            </td>
+                                            <td className="py-3 px-4 text-xs font-semibold text-gray-600">{reqItem.email}</td>
+                                            <td className="py-3 px-4">
+                                                <div className="flex flex-wrap gap-1">
+                                                    {(reqItem.lab_names || []).map((ln, idx) => (
+                                                        <span key={idx} className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-100 text-[10px] font-bold">
+                                                            {ln}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            </td>
+                                            <td className="py-3 px-4 font-bold text-emerald-700 text-xs">{reqItem.min_monthly_volume || '—'}</td>
+                                            <td className="py-3 px-4 text-right">
+                                                <div className="flex justify-end gap-2">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => {
+                                                            setApprovingReq(reqItem);
+                                                            setApproveAlias(reqItem.name);
+                                                            setApproveBranchId(branches[0]?.id?.toString() || '');
+                                                            setApproveLists(new Set());
+                                                        }}
+                                                        className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                                                    >
+                                                        <i className="fa-solid fa-check"></i> Approve
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleRejectRequest(reqItem)}
+                                                        className="px-3 py-1.5 bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border border-rose-200 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors"
+                                                    >
+                                                        <i className="fa-solid fa-xmark"></i> Reject
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    ))}
+                                </tbody>
+                            </table>
+                        </div>
+                    )}
+                </fieldset>
 
                 {/* Add User Form */}
                 <fieldset className="border-2 border-gray-300 p-4 md:p-6 rounded-xl mb-10">
@@ -309,6 +426,81 @@ const ManageUsers: React.FC = () => {
                 isUserCreation={true}
                 userRole={role}
                 clientUsername={username}
+            />
+
+            {approvingReq && (
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
+                    <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-gray-200 p-6 space-y-4">
+                        <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+                            <div>
+                                <h3 className="font-bold text-gray-800 text-base">Approve B2B Request</h3>
+                                <p className="text-[11px] text-gray-500 font-semibold">{approvingReq.email}</p>
+                            </div>
+                            <button type="button" onClick={() => setApprovingReq(null)} className="text-gray-400 hover:text-gray-700 p-1">
+                                <i className="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                        <form onSubmit={handleConfirmApprove} className="space-y-4">
+                            <div>
+                                <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Display Name / Alias</label>
+                                <input
+                                    type="text"
+                                    value={approveAlias}
+                                    onChange={e => setApproveAlias(e.target.value)}
+                                    required
+                                    className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm"
+                                />
+                            </div>
+                            <div>
+                                <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">Assign Branch</label>
+                                <CleanSelect
+                                    options={branches.map(b => ({ value: b.id.toString(), label: b.name }))}
+                                    value={approveBranchId}
+                                    onChange={val => setApproveBranchId(val as string)}
+                                    placeholder="Select Branch"
+                                />
+                            </div>
+                            <div>
+                                <label className="text-[10px] font-bold text-gray-400 uppercase block mb-1">
+                                    Requested Labs: {(approvingReq.lab_names || []).join(', ')}
+                                </label>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsApproveListModalOpen(true)}
+                                    className="w-full py-2 px-4 rounded-lg border border-dashed border-blue-300 bg-blue-50 text-blue-700 hover:bg-blue-100 text-xs font-bold flex items-center justify-center gap-2"
+                                >
+                                    <i className="fa-solid fa-key"></i>
+                                    Assign Rate Lists ({approveLists.size} selected)
+                                </button>
+                            </div>
+                            <div className="flex justify-end gap-2 pt-2">
+                                <button type="button" onClick={() => setApprovingReq(null)} className="px-4 py-2 bg-gray-100 text-gray-700 rounded-lg text-xs font-bold">
+                                    Cancel
+                                </button>
+                                <button type="submit" className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold">
+                                    Create B2B Account
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
+            <RateListAccessModal
+                isOpen={isApproveListModalOpen}
+                onClose={() => setIsApproveListModalOpen(false)}
+                labs={labs}
+                packageLists={packageLists}
+                selectedListIds={approveLists}
+                onToggle={(listId) => setApproveLists(prev => {
+                    const next = new Set(prev);
+                    if (next.has(listId)) next.delete(listId);
+                    else next.add(listId);
+                    return next;
+                })}
+                isUserCreation={true}
+                userRole="CLIENT"
+                clientUsername={approveAlias || approvingReq?.name || ''}
             />
         </div>
     );

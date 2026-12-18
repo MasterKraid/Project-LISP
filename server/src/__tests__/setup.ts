@@ -166,6 +166,17 @@ export function createTestDb() {
             alias_name TEXT NOT NULL UNIQUE COLLATE NOCASE,
             FOREIGN KEY (master_package_id) REFERENCES master_packages(id) ON DELETE CASCADE
         );
+
+        CREATE TABLE IF NOT EXISTS new_user_requests (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            email TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            requested_labs TEXT NOT NULL,
+            min_monthly_volume TEXT,
+            status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING', 'APPROVED', 'REJECTED')),
+            created_at TEXT NOT NULL
+        );
     `);
 
     return db;

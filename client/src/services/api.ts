@@ -1,4 +1,4 @@
-import { User, Branch, PackageList, Package, Lab, Customer, Receipt, Estimate, Document, FormattedCustomer, Transaction, LabReport, MasterPackage, AdminSettings, Doctor, DoctorDuplicateGroup } from '../types';
+import { User, Branch, PackageList, Package, Lab, Customer, Receipt, Estimate, Document, FormattedCustomer, Transaction, LabReport, MasterPackage, AdminSettings, Doctor, DoctorDuplicateGroup, NewUserRequest, DirectoryEntry } from '../types';
 
 function getCookie(name: string): string | null {
   const match = document.cookie.match(new RegExp('(^| )' + name + '=([^;]*)'));
@@ -81,6 +81,15 @@ export const apiService = {
 
   getCurrentUser: (): Promise<{ user: User; branch: Branch }> => {
     return apiFetch('/auth/me');
+  },
+
+  getPublicLabs: (): Promise<Lab[]> => apiFetch('/auth/public-labs'),
+  requestNewUserAccess: async (payload: { name: string; email: string; password: string; requested_labs: number[]; min_monthly_volume: string }): Promise<{ id: number; message: string }> => {
+    const password_hash = await sha256(payload.password);
+    return apiFetch('/auth/request-access', {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, password_hash }),
+    });
   },
 
   logout: (): Promise<void> => {
@@ -209,7 +218,20 @@ export const apiService = {
   updateCodeBlock: (clientId: number, target: 'code' | 'creation' | 'report', blocked: boolean, hours?: number | 'INFINITE'): Promise<{ message: string; client: User }> =>
     apiFetch('/wallets/code-block', { method: 'PUT', body: JSON.stringify({ clientId, target, blocked, hours }) }),
 
-  // --- Admin: Customer Management ---
+  // --- Admin: Customer & Unified Directory Management ---
+  getAdminDirectory: (params: { from?: string; to?: string; q?: string } = {}): Promise<{ entries: DirectoryEntry[]; from: string | null; to: string | null }> => {
+    const qs = new URLSearchParams();
+    if (params.from) qs.set('from', params.from);
+    if (params.to) qs.set('to', params.to);
+    if (params.q) qs.set('q', params.q);
+    const query = qs.toString();
+    return apiFetch(`/admin/directory${query ? `?${query}` : ''}`);
+  },
+  getNewUserRequests: (): Promise<NewUserRequest[]> => apiFetch('/admin/user-requests'),
+  approveNewUserRequest: (id: number, payload: { branchId: number; assigned_list_ids: number[]; alias?: string; wallet_balance?: number }): Promise<{ id: number; message: string }> =>
+    apiFetch(`/admin/user-requests/${id}/approve`, { method: 'POST', body: JSON.stringify(payload) }),
+  rejectNewUserRequest: (id: number): Promise<{ message: string }> =>
+    apiFetch(`/admin/user-requests/${id}/reject`, { method: 'POST' }),
   updateCustomer: (customerData: Customer): Promise<void> => apiFetch(`/customers/${customerData.id}`, { method: 'PUT', body: JSON.stringify(customerData) }),
   deleteCustomer: (id: number): Promise<void> => apiFetch(`/admin/customers/${id}`, { method: 'DELETE' }),
 

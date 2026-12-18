@@ -631,7 +631,7 @@ router.get('/transactions', isAuthenticated, (req, res) => {
         const txs = db.prepare(`SELECT * FROM transactions WHERE user_id = ? ORDER BY id DESC`).all(user.id) as Transaction[];
         const enrichedTxs = txs.map(tx => {
             if (tx.type === 'RECEIPT_DEDUCTION' && tx.receipt_id) {
-                const receipt = db.prepare(`SELECT r.customer_id, r.b2b_cost, c.name as customer_name FROM receipts r JOIN customers c ON c.id = r.customer_id WHERE r.id = ?`).get(tx.receipt_id) as any;
+                const receipt = db.prepare(`SELECT r.customer_id, r.b2b_cost, r.total_mrp, c.name as customer_name FROM receipts r JOIN customers c ON c.id = r.customer_id WHERE r.id = ?`).get(tx.receipt_id) as any;
                 const clientAccess = db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(user.id) as { package_list_id: number }[];
                 const listIds = clientAccess.map(row => row.package_list_id);
                 const items = db.prepare(`SELECT package_name, mrp, package_list_id, b2b_price FROM receipt_items WHERE receipt_id = ?`).all(tx.receipt_id) as any[];
@@ -652,7 +652,7 @@ router.get('/transactions', isAuthenticated, (req, res) => {
                     total_profit += (item.mrp || 0) - b2b_price;
                     return { name: item.package_name, mrp: item.mrp, b2b_price };
                 });
-                return { ...tx, items: itemsWithB2B, customer_name: receipt?.customer_name, total_profit };
+                return { ...tx, items: itemsWithB2B, customer_id: receipt?.customer_id, customer_name: receipt?.customer_name, mrp: receipt?.total_mrp, total_profit };
             }
             return tx;
         });

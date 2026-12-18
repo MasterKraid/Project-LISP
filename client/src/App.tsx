@@ -14,7 +14,7 @@ import ManageBranches from './pages/admin/ManageBranches';
 import ManageLabs from './pages/admin/ManageLabs';
 import SystemStatus from './pages/admin/SystemStatus';
 import ManageWallets from './pages/admin/ManageWallets';
-import ViewCustomers from './pages/admin/ViewCustomers';
+import ViewDirectory from './pages/admin/ViewDirectory';
 import ViewDocuments from './pages/admin/ViewDocuments';
 import EditUser from './pages/admin/EditUser';
 import EditCustomer from './pages/admin/EditCustomer';
@@ -109,11 +109,12 @@ const AppRoutes: React.FC = () => {
       <Route path="/admin/system-status" element={<AdminRoute><SystemStatus /></AdminRoute>} />
       <Route path="/admin/wallet" element={<AdminRoute><ManageWallets /></AdminRoute>} />
 
-      <Route path="/customers" element={<ProtectedRoute><ViewCustomers /></ProtectedRoute>} />
-      <Route path="/admin/customers" element={<AdminRoute><ViewCustomers /></AdminRoute>} />
+      <Route path="/customers" element={<ProtectedRoute><ViewDirectory /></ProtectedRoute>} />
+      <Route path="/admin/directory" element={<ProtectedRoute roles={['ADMIN', 'GENERAL_EMPLOYEE']}><ViewDirectory /></ProtectedRoute>} />
+      <Route path="/admin/customers" element={<Navigate to="/admin/directory" replace />} />
       <Route path="/admin/customers/edit/:id" element={<AdminRoute><EditCustomer /></AdminRoute>} />
 
-      <Route path="/admin/receipts" element={<AdminRoute><ViewDocuments docType="receipt" /></AdminRoute>} />
+      <Route path="/admin/receipts" element={<Navigate to="/admin/directory" replace />} />
       <Route path="/admin/receipts/edit/:id" element={<AdminRoute><ReceiptForm /></AdminRoute>} />
       <Route path="/admin/receipt-report" element={<AdminRoute><ReceiptReport /></AdminRoute>} />
       <Route path="/admin/estimates" element={<AdminRoute><ViewDocuments docType="estimate" /></AdminRoute>} />

@@ -115,6 +115,23 @@ const ReceiptForm: React.FC = () => {
         return () => window.removeEventListener('resize', handleResize);
     }, []);
 
+    useEffect(() => {
+        if (user?.role === 'CLIENT') {
+            refreshUser?.();
+        }
+    }, [user?.id, user?.role]);
+
+    useEffect(() => {
+        if (actingAsClient?.id && (user?.role === 'ADMIN' || user?.master_data_entry)) {
+            apiService.getClientWallets().then(clients => {
+                const fresh = clients.find(c => c.id === actingAsClient.id);
+                if (fresh && fresh.wallet_balance !== actingAsClient.wallet_balance) {
+                    setActingAsClient(fresh);
+                }
+            }).catch(() => {});
+        }
+    }, [actingAsClient?.id]);
+
     // Fetch initial data (re-run when actingAsClient proxy changes)
     useEffect(() => {
         apiService.getLabs().then(data => {
@@ -570,6 +587,13 @@ const ReceiptForm: React.FC = () => {
                 if (refreshUser) {
                     await refreshUser();
                 }
+                if (actingAsClient) {
+                    try {
+                        const freshClients = await apiService.getClientWallets();
+                        const fresh = freshClients.find(c => c.id === actingAsClient.id);
+                        if (fresh) setActingAsClient(fresh);
+                    } catch { /* ignore */ }
+                }
                 if (user?.role === 'CLIENT') {
                     alert("Receipt saved successfully!");
                     navigate('/');
@@ -587,6 +611,8 @@ const ReceiptForm: React.FC = () => {
                     } else {
                         updateUser(updatedUser);
                     }
+                } else if (user?.role === 'CLIENT') {
+                    await refreshUser?.();
                 }
                 if (user?.role === 'CLIENT') {
                     alert("Receipt saved successfully!");
@@ -1166,24 +1192,14 @@ const ReceiptForm: React.FC = () => {
 
                     {isClientMode ? (
                         <section className="bg-slate-900 text-white p-6 rounded-2xl space-y-3 shadow-2xl">
-                            <div className="flex justify-between text-sm opacity-60"><span>Patient Gross (MRP)</span> <span>₹{calculations.totalMrp.toFixed(0)}</span></div>
-                            <div className="flex justify-between text-xl font-black text-slate-100 border-t border-slate-800 pt-3"><span>Patient Net Payable</span> <span>₹{calculations.netPayable.toFixed(0)}</span></div>
-                            <div className="flex justify-between text-sm font-bold text-blue-400 pt-1"><span>Amount Received</span> <span>₹{calculations.received.toFixed(0)}</span></div>
-                            {calculations.amountDue > 0 && (
-                                <div className="flex justify-between text-sm font-bold text-amber-400"><span>Patient Pending Balance</span> <span>₹{calculations.amountDue.toFixed(0)}</span></div>
-                            )}
-                            {showB2BDetails && (
-                                <>
-                                    <div className="flex justify-between text-sm text-slate-400 border-t border-slate-800 pt-3">
-                                        <span>B2B Wallet Deduction</span>
-                                        <span className="text-rose-400 font-bold">₹{calculations.totalB2B.toFixed(2)}</span>
-                                    </div>
-                                    <div className="flex justify-between text-xl font-black text-green-400">
-                                        <span>Estimated Client Profit</span>
-                                        <span>₹{(calculations.received - calculations.totalB2B).toFixed(0)}</span>
-                                    </div>
-                                </>
-                            )}
+                            <div className="flex justify-between text-xl font-black text-slate-100">
+                                <span>Total MRP</span>
+                                <span>₹{calculations.totalMrp.toFixed(0)}</span>
+                            </div>
+                            <div className="flex justify-between text-lg font-black text-slate-200 border-t border-slate-800 pt-3">
+                                <span>B2B Wallet Deduction</span>
+                                <span className="text-rose-400">₹{calculations.totalB2B.toFixed(2)}</span>
+                            </div>
                         </section>
                     ) : (
                         <section className="bg-slate-900 text-white p-6 rounded-2xl space-y-3 shadow-2xl">
@@ -1245,13 +1261,33 @@ const ReceiptForm: React.FC = () => {
                         <PageHeader
                             title="New Receipt"
                             subtitle={
-                                <div className="flex items-center gap-3 text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                                <div className="flex items-center gap-3 text-xs font-semibold text-slate-400 uppercase tracking-wider flex-wrap">
                                     <span>{branch?.name}</span>
                                     <span className="w-1 h-1 bg-slate-200 rounded-full"></span>
                                     <span>{user?.username}</span>
                                 </div>
                             }
                         />
+
+                        {effectiveClientForBlock && (
+                            <div className={`px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs font-bold ${
+                                effectiveClientForBlock.wallet_balance > 0
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                            }`}>
+                                <div className="flex items-center gap-2">
+                                    <i className="fa-solid fa-wallet text-sm"></i>
+                                    <span className="uppercase tracking-wider">
+                                        Client Wallet ({effectiveClientForBlock.alias || effectiveClientForBlock.username})
+                                    </span>
+                                </div>
+                                <span className={`text-base font-black ${
+                                    effectiveClientForBlock.wallet_balance > 0 ? 'text-emerald-700' : 'text-rose-700'
+                                }`}>
+                                    ₹{effectiveClientForBlock.wallet_balance.toFixed(2)}
+                                </span>
+                            </div>
+                        )}
 
                         {renderCustomerStep()}
                         {renderReceiptDetailsStep()}
@@ -1277,6 +1313,24 @@ const ReceiptForm: React.FC = () => {
                                 <i className="fa-solid fa-circle-xmark text-xl"></i>
                             </button>
                         </header>
+
+                        {effectiveClientForBlock && (
+                            <div className={`mx-4 mt-3 px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-xs font-bold ${
+                                effectiveClientForBlock.wallet_balance > 0
+                                    ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                                    : 'bg-rose-50 border-rose-200 text-rose-800'
+                            }`}>
+                                <span className="flex items-center gap-1.5 uppercase tracking-wider text-[10px]">
+                                    <i className="fa-solid fa-wallet"></i>
+                                    Wallet Balance
+                                </span>
+                                <span className={`text-sm font-black ${
+                                    effectiveClientForBlock.wallet_balance > 0 ? 'text-emerald-700' : 'text-rose-700'
+                                }`}>
+                                    ₹{effectiveClientForBlock.wallet_balance.toFixed(2)}
+                                </span>
+                            </div>
+                        )}
 
                         <div className="p-5 flex-grow overflow-y-auto">
                             {step === 1 && renderCustomerStep()}

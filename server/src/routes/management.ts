@@ -2197,5 +2197,293 @@ router.get('/admin/system-status', isAdmin, (req, res) => {
     }
 });
 
+router.get('/admin/user-requests', isAdmin, (_req, res) => {
+    try {
+        const rows = db.prepare(`
+            SELECT id, name, email, requested_labs, min_monthly_volume, status, created_at
+            FROM new_user_requests
+            ORDER BY CASE WHEN status = 'PENDING' THEN 0 ELSE 1 END ASC, id DESC
+        `).all() as any[];
+        const labs = db.prepare('SELECT id, name FROM labs WHERE is_deleted = 0').all() as { id: number; name: string }[];
+        const labMap = new Map(labs.map(l => [l.id, l.name]));
+
+        const enriched = rows.map(r => {
+            let labIds: number[] = [];
+            try { labIds = JSON.parse(r.requested_labs || '[]'); } catch { labIds = []; }
+            return {
+                ...r,
+                lab_names: labIds.map(id => labMap.get(Number(id)) || `Lab #${id}`)
+            };
+        });
+        res.json(enriched);
+    } catch (e: any) {
+        res.status(500).json({ message: e.message });
+    }
+});
+
+router.post('/admin/user-requests/:id/approve', isAdmin, (req, res) => {
+    const requestId = parseInt(req.params.id, 10);
+    const { branchId, assigned_list_ids = [], alias, wallet_balance = 0 } = req.body;
+    if (!branchId) {
+        return res.status(400).json({ message: 'Please select a branch before approving.' });
+    }
+    try {
+        const reqRow = db.prepare('SELECT * FROM new_user_requests WHERE id = ?').get(requestId) as any;
+        if (!reqRow) {
+            return res.status(404).json({ message: 'Request not found.' });
+        }
+        if (reqRow.status !== 'PENDING') {
+            return res.status(400).json({ message: `Request is already ${reqRow.status}.` });
+        }
+
+        const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(TRIM(username)) = ?').get(reqRow.email.toLowerCase());
+        if (existingUser) {
+            return res.status(409).json({ message: 'A user with this email already exists.' });
+        }
+
+        const initialBal = Number(wallet_balance) || 0;
+        const result = db.transaction(() => {
+            const insertRes = db.prepare(`
+                INSERT INTO users (username, alias, password_hash, branchId, role, wallet_balance, allow_negative_balance, creation_blocked, report_blocked)
+                VALUES (?, ?, ?, ?, 'CLIENT', ?, 0, ?, ?)
+            `).run(
+                reqRow.email,
+                (alias && String(alias).trim()) || reqRow.name,
+                reqRow.password_hash,
+                Number(branchId),
+                initialBal,
+                initialBal <= -1 ? 1 : 0,
+                initialBal <= -1 ? 1 : 0
+            );
+
+            const newUserId = Number(insertRes.lastInsertRowid);
+            const insertAccess = db.prepare('INSERT OR IGNORE INTO user_package_list_access (user_id, package_list_id) VALUES (?, ?)');
+            for (const listId of (Array.isArray(assigned_list_ids) ? assigned_list_ids : [])) {
+                insertAccess.run(newUserId, Number(listId));
+            }
+
+            db.prepare("UPDATE new_user_requests SET status = 'APPROVED' WHERE id = ?").run(requestId);
+            return newUserId;
+        })();
+
+        res.json({ id: result, message: 'User approved and B2B account created.' });
+    } catch (e: any) {
+        res.status(500).json({ message: e.message });
+    }
+});
+
+router.post('/admin/user-requests/:id/reject', isAdmin, (req, res) => {
+    const requestId = parseInt(req.params.id, 10);
+    try {
+        const info = db.prepare("UPDATE new_user_requests SET status = 'REJECTED' WHERE id = ? AND status = 'PENDING'").run(requestId);
+        if (info.changes === 0) {
+            return res.status(404).json({ message: 'Pending request not found.' });
+        }
+        res.json({ message: 'Request rejected.' });
+    } catch (e: any) {
+        res.status(500).json({ message: e.message });
+    }
+});
+
+router.get('/admin/directory', isAuthenticated, (req, res) => {
+    const user = (req.session as any).user as User;
+    if (user.role !== 'ADMIN' && user.role !== 'GENERAL_EMPLOYEE' && user.role !== 'DATA_ENTRY') {
+        return res.status(403).json({ message: 'Forbidden: Staff or Admin access required.' });
+    }
+    try {
+        const fromDate = typeof req.query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? req.query.from : '';
+        const toDate = typeof req.query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to) ? req.query.to : '';
+        const searchQ = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+
+        const receiptWhere: string[] = ['c.is_deleted = 0'];
+        const receiptParams: any[] = [];
+        const receiptIsoDateExpr = "(substr(r.created_at, 7, 4) || '-' || substr(r.created_at, 4, 2) || '-' || substr(r.created_at, 1, 2))";
+
+        if (fromDate) {
+            receiptWhere.push(`${receiptIsoDateExpr} >= ?`);
+            receiptParams.push(fromDate);
+        }
+        if (toDate) {
+            receiptWhere.push(`${receiptIsoDateExpr} <= ?`);
+            receiptParams.push(toDate);
+        }
+
+        const receiptRows = db.prepare(`
+            SELECT
+                r.id as receipt_id,
+                r.created_at as receipt_created_at,
+                r.total_mrp,
+                r.amount_final,
+                r.num_tests,
+                r.referred_by,
+                r.acting_as_client_id,
+                r.created_by_user_id as receipt_created_by,
+                COALESCE(r.b2b_cost, (SELECT amount_deducted FROM transactions WHERE receipt_id = r.id AND type = 'RECEIPT_DEDUCTION' LIMIT 1), 0) as b2b_cost,
+                u.alias as r_user_alias, u.username as r_username, u.role as r_user_role,
+                cl.alias as r_client_alias, cl.username as r_client_username,
+                c.id as customer_id, c.prefix, c.name as customer_name, c.mobile, c.email, c.dob,
+                c.age, c.age_years, c.age_months, c.age_days, c.gender, c.created_at as cust_created_at,
+                c.created_by_user_id as cust_created_by,
+                cu.alias as cust_creator_alias, cu.username as cust_creator_username, cu.role as cust_creator_role
+            FROM receipts r
+            JOIN customers c ON r.customer_id = c.id
+            JOIN users u ON r.created_by_user_id = u.id
+            LEFT JOIN users cl ON r.acting_as_client_id = cl.id
+            LEFT JOIN users cu ON c.created_by_user_id = cu.id
+            WHERE ${receiptWhere.join(' AND ')}
+            ORDER BY r.id DESC
+        `).all(...receiptParams) as any[];
+
+        // Also include customers without receipts created in the selected range (or all when unfiltered)
+        const custWhere: string[] = [
+            'c.is_deleted = 0',
+            'NOT EXISTS (SELECT 1 FROM receipts r WHERE r.customer_id = c.id)'
+        ];
+        const custParams: any[] = [];
+        const custIsoDateExpr = "(substr(c.created_at, 7, 4) || '-' || substr(c.created_at, 4, 2) || '-' || substr(c.created_at, 1, 2))";
+        if (fromDate) {
+            custWhere.push(`${custIsoDateExpr} >= ?`);
+            custParams.push(fromDate);
+        }
+        if (toDate) {
+            custWhere.push(`${custIsoDateExpr} <= ?`);
+            custParams.push(toDate);
+        }
+
+        const custOnlyRows = db.prepare(`
+            SELECT
+                NULL as receipt_id,
+                c.created_at as receipt_created_at,
+                NULL as total_mrp,
+                NULL as amount_final,
+                0 as num_tests,
+                NULL as referred_by,
+                NULL as acting_as_client_id,
+                c.created_by_user_id as receipt_created_by,
+                NULL as b2b_cost,
+                cu.alias as r_user_alias, cu.username as r_username, cu.role as r_user_role,
+                NULL as r_client_alias, NULL as r_client_username,
+                c.id as customer_id, c.prefix, c.name as customer_name, c.mobile, c.email, c.dob,
+                c.age, c.age_years, c.age_months, c.age_days, c.gender, c.created_at as cust_created_at,
+                c.created_by_user_id as cust_created_by,
+                cu.alias as cust_creator_alias, cu.username as cust_creator_username, cu.role as cust_creator_role
+            FROM customers c
+            LEFT JOIN users cu ON c.created_by_user_id = cu.id
+            WHERE ${custWhere.join(' AND ')}
+            ORDER BY c.id DESC
+        `).all(...custParams) as any[];
+
+        const combined = [...receiptRows, ...custOnlyRows];
+
+        // Batch fetch lab names for receipts and reports for all customers in this slice
+        const receiptIds = combined.map(x => x.receipt_id).filter((id): id is number => id !== null);
+        const customerIds = Array.from(new Set(combined.map(x => x.customer_id)));
+
+        const labByReceiptId = new Map<number, string>();
+        if (receiptIds.length > 0) {
+            const labRows = db.prepare(`
+                SELECT ri.receipt_id, l.name as lab_name
+                FROM receipt_items ri
+                JOIN lab_package_lists lpl ON lpl.package_list_id = ri.package_list_id
+                JOIN labs l ON l.id = lpl.lab_id
+                WHERE ri.receipt_id IN (${receiptIds.map(() => '?').join(',')})
+                  AND ri.package_list_id IS NOT NULL
+                ORDER BY l.is_deleted ASC, l.id DESC
+            `).all(...receiptIds) as { receipt_id: number; lab_name: string }[];
+            for (const lr of labRows) {
+                if (!labByReceiptId.has(lr.receipt_id)) {
+                    labByReceiptId.set(lr.receipt_id, lr.lab_name);
+                }
+            }
+        }
+
+        const reportsByCustId = new Map<number, LabReport[]>();
+        if (customerIds.length > 0) {
+            const reports = db.prepare(`
+                SELECT * FROM lab_reports
+                WHERE customer_id IN (${customerIds.map(() => '?').join(',')})
+                ORDER BY id DESC
+            `).all(...customerIds) as LabReport[];
+            for (const rep of reports) {
+                if (typeof rep.customer_id === 'number') {
+                    if (!reportsByCustId.has(rep.customer_id)) reportsByCustId.set(rep.customer_id, []);
+                    reportsByCustId.get(rep.customer_id)!.push(rep);
+                }
+            }
+        }
+
+        let entries = combined.map(row => {
+            const hasReceipt = row.receipt_id !== null;
+            const displayDocId = hasReceipt ? `RCPT-${String(row.receipt_id).padStart(6, '0')}` : null;
+            const displayCustomerId = `CUST-${String(row.customer_id).padStart(10, '0')}`;
+            const fullCustomerName = row.prefix ? `${row.prefix} ${row.customer_name}` : row.customer_name;
+            const dateParts = (row.receipt_created_at || '').split(' | ');
+            const displayDate = dateParts.length >= 2 ? `${dateParts[0]} ${dateParts[1]}` : (row.receipt_created_at || '');
+
+            const creator = row.r_user_alias || row.r_username || 'Unknown';
+            const createdByUser = row.acting_as_client_id
+                ? `${row.r_client_alias || row.r_client_username} [M.ENTRY BY - ${creator}]`
+                : creator;
+
+            const custCreator = row.cust_creator_alias || row.cust_creator_username || creator;
+            const originName = row.acting_as_client_id
+                ? (row.r_client_alias || row.r_client_username || custCreator)
+                : custCreator;
+            const originUid = row.acting_as_client_id || row.cust_created_by;
+            const originType = row.acting_as_client_id
+                ? 'Client (Master Entry)'
+                : (row.r_user_role === 'CLIENT' ? 'Client' : (row.r_user_role === 'ADMIN' ? 'Admin' : 'Staff'));
+
+            const custReports = reportsByCustId.get(row.customer_id) || [];
+            const unreadCount = custReports.filter(r => !r.is_read).length;
+
+            return {
+                row_key: hasReceipt ? `rcpt-${row.receipt_id}` : `cust-${row.customer_id}`,
+                receipt_id: row.receipt_id,
+                display_doc_id: displayDocId,
+                display_date: displayDate,
+                receipt_amount_final: row.amount_final,
+                display_amount: hasReceipt && typeof row.amount_final === 'number' ? `₹${row.amount_final.toFixed(2)}` : null,
+                total_mrp: row.total_mrp,
+                b2b_cost: row.b2b_cost || 0,
+                num_tests: row.num_tests || 0,
+                referred_by: row.referred_by || 'Self',
+                lab_name: hasReceipt ? (labByReceiptId.get(row.receipt_id) || 'N/A') : 'N/A',
+                created_by_user: createdByUser,
+                customer_id: row.customer_id,
+                display_customer_id: displayCustomerId,
+                customer_name: fullCustomerName,
+                mobile: row.mobile,
+                email: row.email,
+                dob_formatted: row.dob ? new Date(row.dob).toLocaleDateString('en-GB') : 'N/A',
+                display_age: row.age_years !== null ? `${row.age_years}Y ${row.age_months || '0'}M ${row.age_days || '0'}D` : (row.age ? `${row.age} yrs` : 'N/A'),
+                gender: row.gender,
+                display_created_at: (row.cust_created_at || '').split(' | ')[0],
+                origin_name: originName,
+                origin_uid: originUid,
+                origin_type: originType,
+                creator_name: custCreator,
+                reports: custReports,
+                report_count: custReports.length,
+                unread_report_count: unreadCount
+            };
+        });
+
+        if (searchQ) {
+            entries = entries.filter(e =>
+                (e.display_doc_id || '').toLowerCase().includes(searchQ) ||
+                e.customer_name.toLowerCase().includes(searchQ) ||
+                e.display_customer_id.toLowerCase().includes(searchQ) ||
+                (e.mobile || '').toLowerCase().includes(searchQ) ||
+                (e.created_by_user || '').toLowerCase().includes(searchQ)
+            );
+        }
+
+        res.json({ entries, from: fromDate || null, to: toDate || null });
+    } catch (e: any) {
+        res.status(500).json({ message: e.message });
+    }
+});
+
 export default router;
 

@@ -50,6 +50,7 @@ const ClientAnalysis: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'BI' | 'ADVANCED'>('BI');
   const [timeframe, setTimeframe] = useState<number | 'lifetime'>(3);
+  const [isLifetimeOpen, setIsLifetimeOpen] = useState<boolean>(false);
 
   useEffect(() => {
     const fetchAnalysis = async () => {
@@ -99,8 +100,12 @@ const ClientAnalysis: React.FC = () => {
   const avgB2BSalesLast6Months = last6Months.length > 0
     ? last6Months.reduce((sum, t) => sum + t.spend, 0) / last6Months.length
     : 0;
+  const avgPatientsLast6Months = last6Months.length > 0
+    ? last6Months.reduce((sum, t) => sum + t.count, 0) / last6Months.length
+    : 0;
 
-  const lifetimeB2B = trend.reduce((sum, t) => sum + t.spend, 0);
+  const lifetimePatients = stats?.total_patients ?? stats?.total_orders ?? 0;
+  const lifetimeB2B = stats?.total_spend ?? trend.reduce((sum, t) => sum + t.spend, 0);
 
   const getGrowthForTimeframe = (monthsCount: number | 'lifetime') => {
     if (trend.length === 0) return { pct: 0, hasData: false, currentVal: 0, priorVal: 0, priorMonthName: '' };
@@ -224,9 +229,6 @@ const ClientAnalysis: React.FC = () => {
                 </span>
                 <div className="text-[9px] font-bold text-blue-500 leading-none mt-3 flex items-center justify-between">
                   <span>Referred patients this month</span>
-                  <span className="bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full font-black text-[8px] uppercase">
-                    {stats?.total_orders || 0} Lifetime Patients
-                  </span>
                 </div>
               </div>
 
@@ -558,128 +560,24 @@ const ClientAnalysis: React.FC = () => {
                 </div>
               </div>
 
-              {/* Card 2: Lifetime B2B Sales */}
+              {/* Card 2: Last 6 Months Avg Patients */}
               <div className="bg-gradient-to-br from-slate-800 to-slate-950 border border-slate-900 p-6 rounded-2xl flex flex-col justify-between relative overflow-hidden group shadow-md hover:scale-[1.01] transition-transform duration-200 text-white">
                 <div className="absolute right-4 top-4 opacity-10 text-white group-hover:scale-110 transition-transform duration-200">
-                  <i className="fa-solid fa-gem text-5xl"></i>
+                  <i className="fa-solid fa-users text-5xl"></i>
                 </div>
                 <div>
-                  <span className="text-[10px] font-black text-amber-300 uppercase tracking-widest leading-none mb-2 block">
-                    Lifetime Cumulative B2B Sales
+                  <span className="text-[10px] font-black text-emerald-300 uppercase tracking-widest leading-none mb-2 block">
+                    Last 6 Months Avg Patients
                   </span>
-                  <span className="text-3xl font-black leading-tight block mt-1 text-amber-100">
-                    ₹{lifetimeB2B.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                  <span className="text-3xl font-black leading-tight block mt-1 text-emerald-100">
+                    {avgPatientsLast6Months.toFixed(1)} Patients / mo
                   </span>
                 </div>
                 <div className="text-[10px] font-bold text-slate-400 leading-normal mt-4">
-                  Total gross business volume processed through your B2B account to date.
+                  Average monthly patient volume over the last 6 billing cycles.
                 </div>
               </div>
             </div>
-
-            {/* Spends & Volume Trend (Moved from Performance Overview to Advanced Tab) */}
-            <fieldset className="border-2 border-gray-300 p-4 md:p-6 rounded-2xl bg-white shadow-sm flex flex-col justify-between min-w-0">
-              <legend className="px-3 flex items-center gap-2">
-                <div className="w-7 h-7 rounded bg-indigo-600 flex items-center justify-center text-white shadow-sm">
-                  <i className="fa-solid fa-chart-column text-xs"></i>
-                </div>
-                <span className="text-base font-bold text-gray-800 uppercase tracking-tight">Spends &amp; Volume Trend</span>
-              </legend>
-
-              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-2 px-1">
-                Monthly Total B2B spend and patient volume trend
-              </p>
-
-              {chartTrend.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-slate-400 italic text-xs font-bold uppercase tracking-wider">
-                  No volume trend details available.
-                </div>
-              ) : (
-                <div className="w-full mt-6 overflow-x-auto">
-                  <svg
-                    viewBox={`0 0 ${chartWidth} ${chartHeight + 40}`}
-                    className="w-full min-w-[400px] h-auto overflow-visible select-none"
-                  >
-                    {/* Grid Lines */}
-                    {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
-                      const y = 10 + chartHeight * (1 - ratio);
-                      return (
-                        <g key={idx}>
-                          <line
-                            x1="40"
-                            y1={y}
-                            x2={chartWidth - 10}
-                            y2={y}
-                            stroke="#e2e8f0"
-                            strokeWidth="1"
-                            strokeDasharray="4 4"
-                          />
-                          <text x="32" y={y + 3} className="text-[9px] font-bold text-slate-400 text-right font-mono" textAnchor="end">
-                            ₹{Math.round(maxSpend * ratio)}
-                          </text>
-                        </g>
-                      );
-                    })}
-
-                    {/* Render Bars */}
-                    {chartTrend.map((t, idx) => {
-                      const colWidth = (chartWidth - 50) / chartTrend.length;
-                      const x = 50 + idx * colWidth;
-                      const barWidth = colWidth * 0.45;
-                      const barHeight = (t.spend / maxSpend) * chartHeight;
-                      const barY = 10 + chartHeight - barHeight;
-
-                      return (
-                        <g key={idx} className="group cursor-pointer">
-                          <rect
-                            x={x}
-                            y={barY}
-                            width={barWidth}
-                            height={barHeight}
-                            fill="url(#indigoGrad)"
-                            rx="4"
-                            className="transition-all duration-200 hover:brightness-95 hover:shadow"
-                          />
-                          <text
-                            x={x + barWidth / 2}
-                            y={barY - 5}
-                            className="text-[9px] font-black text-indigo-700 opacity-0 group-hover:opacity-100 transition-opacity text-center font-mono"
-                            textAnchor="middle"
-                          >
-                            Total B2B: ₹{t.spend} ({t.count} patients)
-                          </text>
-                          {/* X-axis labels */}
-                          <text
-                            x={x + barWidth / 2}
-                            y={15 + chartHeight + 10}
-                            className="text-[10px] font-bold text-slate-500 text-center uppercase tracking-wide"
-                            textAnchor="middle"
-                          >
-                            {formatMonthName(t.month)}
-                          </text>
-                          <text
-                            x={x + barWidth / 2}
-                            y={15 + chartHeight + 24}
-                            className="text-[9px] font-black bg-indigo-100 text-indigo-700 px-1 rounded-full text-center font-mono"
-                            textAnchor="middle"
-                          >
-                            {t.count} Patients
-                          </text>
-                        </g>
-                      );
-                    })}
-
-                    {/* Gradients */}
-                    <defs>
-                      <linearGradient id="indigoGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#4f46e5" />
-                        <stop offset="100%" stopColor="#818cf8" stopOpacity="0.4" />
-                      </linearGradient>
-                    </defs>
-                  </svg>
-                </div>
-              )}
-            </fieldset>
 
             {/* Timeframe selector and growth analysis widget */}
             <fieldset className="border-2 border-indigo-100 p-5 rounded-2xl bg-indigo-50/20 shadow-sm relative min-w-0">
@@ -756,98 +654,159 @@ const ClientAnalysis: React.FC = () => {
               </div>
             </fieldset>
 
-            {/* Time frame (Which Month) and B2B sales historical list */}
-            <fieldset className="border-2 border-slate-300 p-4 md:p-6 rounded-2xl bg-white shadow-sm min-w-0">
+            {/* B2B Monthly Trend (Moved from MVT, replacing Historical Monthly Sales Matrix) */}
+            <fieldset className="border-2 border-gray-300 p-4 md:p-6 rounded-2xl bg-white shadow-sm flex flex-col justify-between min-w-0">
               <legend className="px-3 flex items-center gap-2">
-                <div className="w-6 h-6 rounded bg-slate-700 flex items-center justify-center text-white shadow-sm">
-                  <i className="fa-solid fa-list-ol text-[10px]"></i>
+                <div className="w-7 h-7 rounded bg-indigo-600 flex items-center justify-center text-white shadow-sm">
+                  <i className="fa-solid fa-chart-column text-xs"></i>
                 </div>
-                <span className="text-sm font-bold text-slate-800 uppercase tracking-wide">Historical Monthly Sales Matrix</span>
+                <span className="text-base font-bold text-gray-800 uppercase tracking-tight">B2B Monthly Trend</span>
               </legend>
 
-              <div className="w-full overflow-x-auto">
-                <table className="w-full min-w-[600px] text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200">
-                      <th className="py-3 px-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Billing Month</th>
-                      <th className="py-3 px-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">Patient Count</th>
-                      <th className="py-3 px-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-right">B2B Volume</th>
-                      <th className="py-3 px-4 text-[10px] font-black text-slate-400 uppercase tracking-widest text-center">MoM Growth</th>
-                      <th className="py-3 px-4 text-[10px] font-black text-slate-400 uppercase tracking-widest">Share Weight</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {trend.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="py-8 text-center text-slate-400 italic text-xs font-bold uppercase tracking-wider">
-                          No historical logs recorded.
-                        </td>
-                      </tr>
-                    ) : (
-                      [...trend].reverse().map((t, idx, arr) => {
-                        // Chronological order was ascending, so in reversed array:
-                        // t corresponds to arr[idx].
-                        // The preceding month chronologically is the one after it in the reversed array (index idx + 1).
-                        const nextMonthInList = arr[idx + 1];
-                        const prevMonthSpend = nextMonthInList ? nextMonthInList.spend : 0;
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-2 px-1">
+                Monthly Total B2B sales (above bar) &amp; total patients (inside bar)
+              </p>
 
-                        let momPct = 0;
-                        let hasPrev = prevMonthSpend > 0;
-                        if (hasPrev) {
-                          momPct = ((t.spend - prevMonthSpend) / prevMonthSpend) * 100;
-                        }
+              {chartTrend.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-slate-400 italic text-xs font-bold uppercase tracking-wider">
+                  No volume trend details available.
+                </div>
+              ) : (
+                <div className="w-full mt-6 overflow-x-auto">
+                  <svg
+                    viewBox={`0 0 ${chartWidth} ${chartHeight + 48}`}
+                    className="w-full min-w-[420px] h-auto overflow-visible select-none"
+                  >
+                    {/* Grid Lines */}
+                    {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
+                      const y = 20 + chartHeight * (1 - ratio);
+                      return (
+                        <g key={idx}>
+                          <line
+                            x1="40"
+                            y1={y}
+                            x2={chartWidth - 10}
+                            y2={y}
+                            stroke="#e2e8f0"
+                            strokeWidth="1"
+                            strokeDasharray="4 4"
+                          />
+                          <text x="34" y={y + 3} className="text-[9px] font-bold fill-slate-400 font-mono" textAnchor="end">
+                            ₹{Math.round(maxSpend * ratio)}
+                          </text>
+                        </g>
+                      );
+                    })}
 
-                        // Share of maximum monthly spend for progress weight bar
-                        const maxSpendOverall = Math.max(...trend.map(item => item.spend), 1);
-                        const weightPct = `${(t.spend / maxSpendOverall) * 100}%`;
+                    {/* Render Bars with Permanent Values Above & Patient Count Centered Inside */}
+                    {chartTrend.map((t, idx) => {
+                      const colWidth = (chartWidth - 50) / chartTrend.length;
+                      const x = 50 + idx * colWidth;
+                      const barWidth = Math.min(colWidth * 0.6, 48);
+                      const rawBarHeight = (t.spend / maxSpend) * chartHeight;
+                      const barHeight = t.spend > 0 || t.count > 0 ? Math.max(rawBarHeight, 24) : 0;
+                      const barY = 20 + chartHeight - barHeight;
 
-                        return (
-                          <tr key={t.month} className="hover:bg-slate-50/50 transition-colors">
-                            <td className="py-3.5 px-4 font-bold text-slate-700 text-xs">
-                              {formatMonthName(t.month)}
-                            </td>
-                            <td className="py-3.5 px-4 text-center">
-                              <span className="px-2.5 py-0.5 bg-slate-100 text-slate-600 rounded-full font-black text-[10px] font-mono">
-                                {t.count} Patients
-                              </span>
-                            </td>
-                            <td className="py-3.5 px-4 text-right font-bold text-slate-800 font-mono text-xs">
-                              ₹{t.spend.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                            </td>
-                            <td className="py-3.5 px-4 text-center">
-                              {hasPrev ? (
-                                <span className={`inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full font-black text-[9px] font-mono ${momPct >= 0 ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
-                                  }`}>
-                                  <i className={`fa-solid text-[8px] ${momPct >= 0 ? 'fa-arrow-up' : 'fa-arrow-down'}`}></i>
-                                  {momPct.toFixed(0)}%
-                                </span>
-                              ) : (
-                                <span className="inline-flex items-center px-2 py-0.5 rounded-full font-black text-[9px] bg-slate-100 text-slate-500 uppercase">
-                                  Initial
-                                </span>
-                              )}
-                            </td>
-                            <td className="py-3.5 px-4 min-w-[120px]">
-                              <div className="flex items-center gap-3">
-                                <div className="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                                  <div
-                                    style={{ width: weightPct }}
-                                    className="bg-indigo-500 h-full rounded-full transition-all duration-300"
-                                  ></div>
-                                </div>
-                                <span className="text-[9px] font-bold text-slate-400 font-mono text-right w-8">
-                                  {((t.spend / maxSpendOverall) * 100).toFixed(0)}%
-                                </span>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
+                      return (
+                        <g key={idx}>
+                          <rect
+                            x={x}
+                            y={barY}
+                            width={barWidth}
+                            height={barHeight}
+                            fill="url(#indigoGrad)"
+                            rx="5"
+                          />
+                          {/* Permanent B2B Spend Value Naturally Above Bar */}
+                          <text
+                            x={x + barWidth / 2}
+                            y={barY - 6}
+                            className="text-[9px] font-black fill-indigo-700 font-mono"
+                            textAnchor="middle"
+                          >
+                            ₹{Math.round(t.spend).toLocaleString('en-IN')}
+                          </text>
+                          {/* Total Patients Centered Inside Bar */}
+                          {barHeight >= 18 && (
+                            <text
+                              x={x + barWidth / 2}
+                              y={barY + barHeight / 2 + 3}
+                              className="text-[9px] font-black fill-white font-mono"
+                              textAnchor="middle"
+                            >
+                              {t.count}
+                            </text>
+                          )}
+                          {/* Month X-axis Label */}
+                          <text
+                            x={x + barWidth / 2}
+                            y={25 + chartHeight + 12}
+                            className="text-[10px] font-bold fill-slate-600 uppercase tracking-wide"
+                            textAnchor="middle"
+                          >
+                            {formatMonthName(t.month)}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Gradients */}
+                    <defs>
+                      <linearGradient id="indigoGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#4f46e5" />
+                        <stop offset="100%" stopColor="#6366f1" stopOpacity="0.85" />
+                      </linearGradient>
+                    </defs>
+                  </svg>
+                </div>
+              )}
             </fieldset>
+
+            {/* Bottom Collapsed-by-Default Lifetime Dropdown */}
+            <div className="border-2 border-slate-200 rounded-2xl bg-white shadow-sm overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setIsLifetimeOpen(prev => !prev)}
+                className="w-full px-5 py-4 flex items-center justify-between text-left bg-slate-50 hover:bg-slate-100 transition-colors cursor-pointer"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-lg bg-slate-800 text-white flex items-center justify-center">
+                    <i className="fa-solid fa-gem text-xs"></i>
+                  </div>
+                  <span className="text-sm font-bold text-slate-800 uppercase tracking-wide">
+                    Lifetime Patients &amp; B2B Summary
+                  </span>
+                </div>
+                <i className={`fa-solid fa-chevron-down text-slate-500 transition-transform duration-200 ${isLifetimeOpen ? 'rotate-180' : ''}`}></i>
+              </button>
+
+              {isLifetimeOpen && (
+                <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4 bg-white border-t border-slate-100">
+                  <div className="bg-blue-50 border border-blue-200 p-5 rounded-xl flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] font-black text-blue-600 uppercase tracking-widest block mb-1">
+                        Lifetime Patients
+                      </span>
+                      <span className="text-2xl font-black text-blue-900">
+                        {lifetimePatients.toLocaleString('en-IN')}
+                      </span>
+                    </div>
+                    <i className="fa-solid fa-users text-2xl text-blue-300"></i>
+                  </div>
+                  <div className="bg-slate-900 border border-slate-800 p-5 rounded-xl flex items-center justify-between text-white">
+                    <div>
+                      <span className="text-[10px] font-black text-amber-300 uppercase tracking-widest block mb-1">
+                        Lifetime Cumulative B2B Sales
+                      </span>
+                      <span className="text-2xl font-black text-amber-100">
+                        ₹{lifetimeB2B.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <i className="fa-solid fa-indian-rupee-sign text-2xl text-slate-600"></i>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

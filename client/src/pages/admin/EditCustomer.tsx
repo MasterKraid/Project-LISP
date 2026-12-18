@@ -3,6 +3,7 @@ import { useParams, useNavigate } from 'react-router-dom';
 import PageHeader from '../../components/PageHeader';
 import CleanSelect from '../../components/CleanSelect';
 import { apiService } from '../../services/api';
+import { clearDirectoryCache } from './ViewDirectory';
 import { Customer } from '../../types';
 
 const prefixOptions = ['Mr.', 'Mrs.', 'Miss.', 'Baby.', 'Master.', 'Dr.', 'B/O', 'Ms.', 'C/O', 'S/O'];
@@ -73,7 +74,8 @@ const EditCustomer: React.FC = () => {
         if (customer) {
             try {
                 await apiService.updateCustomer(customer);
-                navigate('/admin/customers');
+                clearDirectoryCache();
+                navigate('/admin/directory');
             } catch (error) {
                 alert(`Failed to update customer: ${error}`);
             }
@@ -86,7 +88,7 @@ const EditCustomer: React.FC = () => {
     return (
         <div className="p-4 sm:p-8 max-w-4xl mx-auto">
             <div className="bg-white p-6 sm:p-8 rounded-xl shadow-lg">
-                <PageHeader title={`Edit Customer: ${customer.name}`} backLink="/admin/customers" backText="Back to Customers" showActingAs={false} />
+                <PageHeader title={`Edit Customer: ${customer.name}`} backLink="/admin/directory" backText="Back to Directory" showActingAs={false} />
 
                 <form onSubmit={handleSubmit} className="mt-6 space-y-4">
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

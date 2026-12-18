@@ -190,11 +190,11 @@ const UserDashboard: React.FC = () => {
 
                 <li>
                   <DashboardLink 
-                    to="/customers" 
+                    to={user?.role === 'CLIENT' ? '/customers' : '/admin/directory'} 
                     icon={<CustomersIcon />} 
                     text={
                       <span className="flex items-center">
-                        {user?.role === 'CLIENT' ? 'View Reports' : 'View Customers'}
+                        {user?.role === 'CLIENT' ? 'View Reports' : 'View Directory'}
                         {user?.role === 'CLIENT' && unreadReports > 0 && (
                           <i className="fa-solid fa-circle-exclamation text-red-650 animate-pulse ml-2" title="Unread reports active"></i>
                         )}

@@ -477,6 +477,17 @@ const schema = `
         name TEXT NOT NULL UNIQUE COLLATE NOCASE,
         created_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS new_user_requests (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        requested_labs TEXT NOT NULL,
+        min_monthly_volume TEXT,
+        status TEXT NOT NULL DEFAULT 'PENDING' CHECK(status IN ('PENDING', 'APPROVED', 'REJECTED')),
+        created_at TEXT NOT NULL
+    );
 `;
 
 export function initDb() {

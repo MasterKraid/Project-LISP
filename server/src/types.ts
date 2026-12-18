@@ -10,7 +10,9 @@ export interface AdminSettings {
 export interface LabReport {
     id: number;
     client_id: number;
+    customer_id?: number;
     customer_name: string;
+    category?: string;
     file_path: string;
     uploaded_at: string;
     is_read: boolean;
@@ -114,8 +116,20 @@ export interface Transaction {
     notes?: string;
     receipt_id?: number;
     items?: TransactionItem[];
+    customer_id?: number;
     customer_name?: string;
+    mrp?: number;
     total_profit?: number;
+}
+
+export interface NewUserRequest {
+    id: number;
+    name: string;
+    email: string;
+    requested_labs: string;
+    min_monthly_volume?: string;
+    status: 'PENDING' | 'APPROVED' | 'REJECTED';
+    created_at: string;
 }
 
 export interface Receipt {

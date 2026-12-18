@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { db } from '../database';
 import { User, Branch } from '../types';
-import { isAuthenticated, syncUserCodeLocks } from './shared';
+import { isAuthenticated, syncUserCodeLocks, getISTDateTimeString } from './shared';
 
 const router = Router();
 
@@ -86,6 +86,60 @@ router.get('/auth/me', isAuthenticated, (req, res) => {
         } else {
             res.status(404).json({ message: "User not found" });
         }
+    } catch (e: any) {
+        res.status(500).json({ message: e.message });
+    }
+});
+
+router.get('/auth/public-labs', (_req, res) => {
+    try {
+        const labs = db.prepare('SELECT id, name, logo_path FROM labs WHERE is_deleted = 0 ORDER BY name ASC').all();
+        res.json(labs);
+    } catch (e: any) {
+        res.status(500).json({ message: e.message });
+    }
+});
+
+router.post('/auth/request-access', (req, res) => {
+    const { name, email, password, password_hash, requested_labs, min_monthly_volume } = req.body;
+    const cleanName = typeof name === 'string' ? name.trim() : '';
+    const cleanEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    const labIds = Array.isArray(requested_labs) ? requested_labs.map(Number).filter(n => !isNaN(n) && n > 0) : [];
+
+    if (!cleanName || !cleanEmail || (!password && !password_hash) || labIds.length === 0) {
+        return res.status(400).json({ message: 'Name, Gmail ID, Password, and at least one Laboratory are required.' });
+    }
+
+    try {
+        const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(TRIM(username)) = ?').get(cleanEmail);
+        if (existingUser) {
+            return res.status(409).json({ message: 'An account with this email/User ID already exists.' });
+        }
+        const existingPending = db.prepare("SELECT id FROM new_user_requests WHERE LOWER(TRIM(email)) = ? AND status = 'PENDING'").get(cleanEmail);
+        if (existingPending) {
+            return res.status(409).json({ message: 'A pending request for this email already exists. Please wait for admin approval.' });
+        }
+
+        const sha256 = (str: string) => crypto.createHash('sha256').update(str).digest('hex');
+        const targetHash = password_hash || sha256(String(password));
+        const hashedPassword = bcrypt.hashSync(targetHash, 10);
+
+        const result = db.prepare(`
+            INSERT INTO new_user_requests (name, email, password_hash, requested_labs, min_monthly_volume, status, created_at)
+            VALUES (?, ?, ?, ?, ?, 'PENDING', ?)
+        `).run(
+            cleanName,
+            cleanEmail,
+            hashedPassword,
+            JSON.stringify(labIds),
+            min_monthly_volume !== undefined && min_monthly_volume !== null ? String(min_monthly_volume).trim() : '',
+            getISTDateTimeString()
+        );
+
+        res.status(201).json({
+            id: result.lastInsertRowid,
+            message: 'Request submitted! Your B2B code request is pending admin approval.'
+        });
     } catch (e: any) {
         res.status(500).json({ message: e.message });
     }
