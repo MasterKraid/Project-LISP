@@ -116,4 +116,32 @@ describe('Code Block & Granular Hours Lock (Creation Block + Report Block)', () 
         expect(canClientProceedWithCreation(client, 100)).toBe(false);
         expect(isClientReportBlocked(client)).toBe(true);
     });
+
+    test('allows low strictly-positive balance (e.g. ₹1) to create a receipt, then enables Code Block afterwards, while blocking ₹0', () => {
+        db.prepare(`
+            UPDATE users
+            SET wallet_balance = 1, creation_blocked = 0, report_blocked = 0, creation_unblocked_until = NULL, report_unblocked_until = NULL
+            WHERE id = 501
+        `).run();
+        let client = db.prepare('SELECT * FROM users WHERE id = 501').get() as any;
+        expect(canClientProceedWithCreation(client, 500)).toBe(true);
+        expect(isClientReportBlocked(client)).toBe(false);
+
+        // Receipt deduction pushes balance to -499 -> Code Block engages AFTER deduction
+        db.prepare('UPDATE users SET wallet_balance = wallet_balance - 500 WHERE id = 501').run();
+        syncUserCodeLocks(db, 501, 1);
+
+        client = db.prepare('SELECT * FROM users WHERE id = 501').get() as any;
+        expect(client.wallet_balance).toBe(-499);
+        expect(client.creation_blocked).toBe(1);
+        expect(client.report_blocked).toBe(1);
+        expect(canClientProceedWithCreation(client, 100)).toBe(false);
+        expect(isClientReportBlocked(client)).toBe(true);
+
+        // Zero balance (not positive) without unlock is also blocked from creating receipts
+        db.prepare('UPDATE users SET wallet_balance = 0, creation_blocked = 0, report_blocked = 0 WHERE id = 501').run();
+        client = db.prepare('SELECT * FROM users WHERE id = 501').get() as any;
+        expect(canClientProceedWithCreation(client, 100)).toBe(false);
+        expect(isClientReportBlocked(client)).toBe(false);
+    });
 });

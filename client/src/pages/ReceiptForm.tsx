@@ -1214,8 +1214,7 @@ const ReceiptForm: React.FC = () => {
     const effectiveClientForBlock = actingAsClient || (user?.role === 'CLIENT' ? user : null);
     const isCreationBlockedNotice = Boolean(
         effectiveClientForBlock &&
-        effectiveClientForBlock.wallet_balance <= -1 &&
-        effectiveClientForBlock.creation_blocked &&
+        (effectiveClientForBlock.creation_blocked || effectiveClientForBlock.wallet_balance <= 0) &&
         !(
             effectiveClientForBlock.creation_unblocked_until === 'INFINITE' ||
             (effectiveClientForBlock.creation_unblocked_until && new Date(effectiveClientForBlock.creation_unblocked_until) >= new Date())
@@ -1227,7 +1226,11 @@ const ReceiptForm: React.FC = () => {
             {isCreationBlockedNotice && (
                 <div className="bg-rose-50 border border-rose-200 text-rose-800 p-4 rounded-2xl mb-6 text-sm font-bold flex items-start gap-3 shadow-sm">
                     <i className="fa-solid fa-lock text-rose-600 text-xl shrink-0 mt-0.5"></i>
-                    <span>Creation Block is active due to negative wallet balance (&le; -1). Please settle your balance or contact admin for a temporary unlock.</span>
+                    <span>
+                        {effectiveClientForBlock?.creation_blocked
+                            ? 'Creation Block is active. Please settle your balance or contact admin for a temporary unlock.'
+                            : 'Wallet balance is zero or negative. Please add funds or contact admin for a temporary unlock.'}
+                    </span>
                 </div>
             )}
             {isLocked && (

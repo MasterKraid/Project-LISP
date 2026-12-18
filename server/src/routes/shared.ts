@@ -54,15 +54,18 @@ export const isClientReportBlocked = (client: any): boolean => {
     return true;
 };
 
-export const canClientProceedWithCreation = (client: any, requiredCost: number): boolean => {
+export const canClientProceedWithCreation = (client: any, _requiredCost: number): boolean => {
     if (!client) return false;
     // Explicit admin Creation Block blocks receipt creation unless overridden by an active hour timer
     if (client.creation_blocked && !isUnblockActive(client.creation_unblocked_until)) {
         return false;
     }
-    if (client.wallet_balance > -1 && client.wallet_balance >= requiredCost) {
+    // Any strictly positive balance (> 0, e.g. ₹1) allows creating a receipt;
+    // the resulting negative balance then triggers Code Block afterwards, not before.
+    if (typeof client.wallet_balance === 'number' && client.wallet_balance > 0) {
         return true;
     }
+    // At zero or negative balance (<= 0), require an active unlock/override
     return isClientCreationAllowed(client);
 };
 
