@@ -143,4 +143,21 @@ describe('Mother Cost Resolver & Lab Unification', () => {
         const totalCost = getReceiptMotherB2BCost(receiptId, db);
         expect(totalCost).toBe(142.50);
     });
+
+    test('cross-lab parent_package_list_id guard ignores mismatched lab parent and preserves Apollo code_name & cost', () => {
+        db.prepare("INSERT INTO labs (id, name, is_deleted) VALUES (30, 'LUPIN DIAGNOSTICS', 0)").run();
+        db.prepare("INSERT INTO package_lists (id, name, parent_package_list_id) VALUES (108, 'LUPIN DIAGNOSTICS Mother Ratelist', NULL)").run();
+        db.prepare("INSERT INTO lab_package_lists (lab_id, package_list_id) VALUES (30, 108)").run();
+
+        // Simulate Sanjoy Seal bug: List 72 (assigned to Apollo 27) has poisoned parent_package_list_id = Lupin Mother (108)
+        db.prepare("UPDATE package_lists SET parent_package_list_id = 108 WHERE id = 72").run();
+
+        db.prepare("INSERT INTO packages (name, mrp, b2b_price, package_list_id, code_name) VALUES ('PSA', 1000, 354, 92, 'IM0011')").run();
+        db.prepare("INSERT INTO packages (name, mrp, b2b_price, package_list_id, code_name) VALUES ('PSA', 800, 200, 108, 'LDIMM1097')").run();
+        db.prepare("INSERT INTO packages (name, mrp, b2b_price, package_list_id, code_name) VALUES ('PSA', 1000, 370, 72, 'IM0011')").run();
+
+        const res = resolveItemMotherCost({ package_name: 'PSA', package_list_id: 72, b2b_price: 370, mrp: 1000 }, undefined, db);
+        expect(res.mother_cost).toBe(354);
+        expect(res.code_name).toBe('IM0011');
+    });
 });

@@ -141,15 +141,22 @@ const ViewCustomers: React.FC = () => {
         return list;
     }, [reports, searchTerm]);
 
-    const isNegativeAllowed = useMemo(() => {
-        if (!user?.allow_negative_balance) return false;
+    const isReportUnblocked = useMemo(() => {
+        if (!user) return true;
+        if (user.report_unblocked_until) {
+            if (user.report_unblocked_until === 'INFINITE') return true;
+            const d = new Date(user.report_unblocked_until);
+            if (!isNaN(d.getTime()) && d >= new Date()) return true;
+        }
+        if (user.report_blocked) return false;
+        if (!user.allow_negative_balance) return false;
         if (user.negative_balance_allowed_until) {
             return new Date(user.negative_balance_allowed_until) >= new Date();
         }
         return true;
     }, [user]);
 
-    const isReportViewBlocked = user?.role === 'CLIENT' && typeof user.wallet_balance !== 'undefined' && user.wallet_balance <= -1 && !isNegativeAllowed;
+    const isReportViewBlocked = user?.role === 'CLIENT' && !isReportUnblocked && (Boolean(user.report_blocked) || (typeof user.wallet_balance !== 'undefined' && user.wallet_balance <= -1));
 
     const handleOpenReportsModal = (cust: FormattedCustomer, custReports: LabReport[]) => {
         setSelectedCustForModal(cust);

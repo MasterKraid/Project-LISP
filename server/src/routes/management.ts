@@ -5,7 +5,7 @@ import fs from 'fs';
 import ExcelJS from 'exceljs';
 import { db } from '../database';
 import { User, Lab, Receipt, Estimate, Customer, Branch, PackageList, FormattedCustomer, Document, Transaction, Package, LabReport } from '../types';
-import { isAdmin, isAuthenticated, getISTDateTimeString, upload, excelUpload, isStaffOrAdmin } from './shared';
+import { isAdmin, isAuthenticated, getISTDateTimeString, upload, excelUpload, isStaffOrAdmin, isClientReportBlocked, isUnblockActive, syncUserCodeLocks } from './shared';
 import { getReceiptMotherB2BCost } from './motherCostResolver';
 
 const router = Router();
@@ -144,11 +144,21 @@ router.get('/package-lists', isAdmin, (req, res) => {
                 });
             } else if (!isMother) {
                 let motherList: any = null;
+                const assignedLabs = listToLabs.get(list.id) || [];
+                const assignedLabIds = new Set(assignedLabs.map(al => al.lab_id));
+
                 if (list.parent_package_list_id) {
-                    motherList = lists.find(l => l.id === list.parent_package_list_id);
+                    const candidateParent = lists.find(l => l.id === list.parent_package_list_id);
+                    if (candidateParent) {
+                        const parentLabs = listToLabs.get(candidateParent.id) || [];
+                        // Only accept parent_package_list_id if it belongs to the same lab (or neither has a lab assignment)
+                        const sameLab = assignedLabIds.size === 0 || parentLabs.length === 0 || parentLabs.some(pl => assignedLabIds.has(pl.lab_id));
+                        if (sameLab) {
+                            motherList = candidateParent;
+                        }
+                    }
                 }
                 if (!motherList) {
-                    const assignedLabs = listToLabs.get(list.id) || [];
                     for (const alab of assignedLabs) {
                         const siblingListIds = labToLists.get(alab.lab_id) || [];
                         motherList = lists.find(l => siblingListIds.includes(l.id) && isMotherRatelistName(l.name));
@@ -700,18 +710,26 @@ router.get('/client-wallets', isAuthenticated, (req, res) => {
     if (user.role !== 'ADMIN' && !user.master_data_entry) {
         return res.status(403).json({ message: "Forbidden: Master Data Entry access required." });
     }
+    // Sync expired hour-based unlocks for negative clients before returning
+    try {
+        const negClients = db.prepare("SELECT id FROM users WHERE role = 'CLIENT' AND wallet_balance <= -1").all() as { id: number }[];
+        for (const c of negClients) {
+            syncUserCodeLocks(db, c.id);
+        }
+    } catch {}
+    const cols = "id, username, alias, branchId, role, wallet_balance, allow_negative_balance, negative_balance_allowed_until, creation_blocked, creation_unblocked_until, report_blocked, report_unblocked_until, master_data_entry";
     const query = req.query.q as string;
     let clients;
     if (query) {
         const searchTerm = `%${query}%`;
         const idQuery = parseInt(query, 10);
         if (!isNaN(idQuery)) {
-            clients = db.prepare("SELECT * FROM users WHERE role = 'CLIENT' AND (username LIKE ? OR alias LIKE ? OR id = ?)").all(searchTerm, searchTerm, idQuery);
+            clients = db.prepare(`SELECT ${cols} FROM users WHERE role = 'CLIENT' AND (username LIKE ? OR alias LIKE ? OR id = ?)`).all(searchTerm, searchTerm, idQuery);
         } else {
-            clients = db.prepare("SELECT * FROM users WHERE role = 'CLIENT' AND (username LIKE ? OR alias LIKE ?)").all(searchTerm, searchTerm);
+            clients = db.prepare(`SELECT ${cols} FROM users WHERE role = 'CLIENT' AND (username LIKE ? OR alias LIKE ?)`).all(searchTerm, searchTerm);
         }
     } else {
-        clients = db.prepare("SELECT * FROM users WHERE role = 'CLIENT'").all();
+        clients = db.prepare(`SELECT ${cols} FROM users WHERE role = 'CLIENT'`).all();
     }
     res.json(clients);
 });
@@ -908,7 +926,7 @@ router.get('/admin/estimates', isAdmin, (req, res) => {
 // Users Management
 router.get('/users/:id', isAdmin, (req, res) => {
     try {
-        const user = db.prepare('SELECT id, username, alias, branchId, role, master_data_entry, wallet_balance, allow_negative_balance, negative_balance_allowed_until FROM users WHERE id = ?').get(req.params.id) as User;
+        const user = db.prepare('SELECT id, username, alias, branchId, role, master_data_entry, wallet_balance, allow_negative_balance, negative_balance_allowed_until, creation_blocked, creation_unblocked_until, report_blocked, report_unblocked_until FROM users WHERE id = ?').get(req.params.id) as User;
         if (user) {
             user.assigned_list_ids = db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(req.params.id).map((r: any) => r.package_list_id);
         }
@@ -924,7 +942,7 @@ router.post('/users', isAdmin, (req, res) => {
         const result = db.prepare('INSERT INTO users (username, alias, password_hash, branchId, role, master_data_entry) VALUES (?, ?, ?, ?, ?, ?)').run(username, alias, passwordHashed, branchId, role, master_data_entry ? 1 : 0);
         const userId = result.lastInsertRowid;
         const insertAccess = db.prepare('INSERT INTO user_package_list_access (user_id, package_list_id) VALUES (?, ?)');
-        assigned_list_ids.forEach((listId: number) => insertAccess.run(userId, listId));
+        (assigned_list_ids || []).forEach((listId: number) => insertAccess.run(userId, listId));
     });
     try {
         transaction();
@@ -1065,14 +1083,17 @@ router.delete('/labs/:id', isAdmin, (req, res) => {
             // 1. Rename and soft-delete the lab
             db.prepare('UPDATE labs SET name = ?, is_deleted = 1 WHERE id = ?').run(deletedLabName, labId);
             
-            // 2. Rename associated package lists preserving Mother Ratelist suffix for audit & margin history
+            // 2. Rename associated package lists preserving Mother Ratelist suffix for audit & margin history,
+            //    and revoke deleted lists from user_package_list_access so clients never retain stale deleted lists.
             const lists = db.prepare('SELECT pl.id, pl.name FROM package_lists pl JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id WHERE lpl.lab_id = ?').all(labId) as any[];
             const renameListStmt = db.prepare('UPDATE package_lists SET name = ? WHERE id = ?');
+            const revokeAccessStmt = db.prepare('DELETE FROM user_package_list_access WHERE package_list_id = ?');
             
             lists.forEach(list => {
                 const cleanListName = list.name.replace(/^\[DELETED\]\s*/i, '').replace(/_\d+$/, '').trim();
                 const deletedListName = `[DELETED] ${cleanListName}_${timestamp}`;
                 renameListStmt.run(deletedListName, list.id);
+                revokeAccessStmt.run(list.id);
             });
         });
         transaction();
@@ -1128,6 +1149,24 @@ router.put('/labs/:id/lists', isAdmin, (req, res) => {
             const row = db.prepare('SELECT id, name FROM package_lists WHERE id = ?').get(lid) as { id: number; name: string } | undefined;
             return row;
         }).find(r => r && isMotherRatelistName(r.name));
+
+        // Enforce 1-list-1-lab invariant for non-mother lists: reject assigning a list already owned by another active lab
+        for (const lid of finalSet) {
+            if (effectiveMotherList && lid === effectiveMotherList.id) continue;
+            const otherActiveLab = db.prepare(`
+                SELECT l.id, l.name, pl.name as list_name
+                FROM lab_package_lists lpl
+                JOIN labs l ON l.id = lpl.lab_id
+                JOIN package_lists pl ON pl.id = lpl.package_list_id
+                WHERE lpl.package_list_id = ? AND lpl.lab_id != ? AND l.is_deleted = 0
+                LIMIT 1
+            `).get(lid, labId) as { id: number; name: string; list_name: string } | undefined;
+            if (otherActiveLab) {
+                return res.status(400).json({
+                    message: `Rate list "${otherActiveLab.list_name}" is already assigned to "${otherActiveLab.name}". Please unassign it from "${otherActiveLab.name}" first.`
+                });
+            }
+        }
 
         const transaction = db.transaction(() => {
             db.prepare('DELETE FROM lab_package_lists WHERE lab_id = ?').run(labId);
@@ -1369,6 +1408,7 @@ router.put('/wallets/update', isAdmin, (req, res) => {
     const transaction = db.transaction(() => {
         const client = db.prepare('SELECT wallet_balance FROM users WHERE id = ?').get(clientId) as User;
         if (!client) throw new Error("Client not found");
+        const prevBalance = client.wallet_balance;
         let amountChange = 0;
         let type: Transaction['type'] = 'ADMIN_CREDIT';
         if (action === 'add') {
@@ -1382,6 +1422,7 @@ router.put('/wallets/update', isAdmin, (req, res) => {
             type = 'SETTLEMENT';
         }
         db.prepare('UPDATE users SET wallet_balance = wallet_balance + ? WHERE id = ?').run(amountChange, clientId);
+        syncUserCodeLocks(db, Number(clientId), prevBalance);
 
         const newBalanceObj = db.prepare('SELECT wallet_balance FROM users WHERE id = ?').get(clientId) as { wallet_balance: number };
 
@@ -1397,9 +1438,104 @@ router.put('/wallets/update', isAdmin, (req, res) => {
 router.put('/wallets/permissions', isAdmin, (req, res) => {
     const { clientId, allow, until } = req.body;
     try {
-        db.prepare('UPDATE users SET allow_negative_balance = ?, negative_balance_allowed_until = ? WHERE id = ?').run(allow ? 1 : 0, allow ? until : null, clientId);
+        const client = db.prepare('SELECT wallet_balance FROM users WHERE id = ?').get(clientId) as { wallet_balance: number } | undefined;
+        const effectiveUntil = allow ? (until || 'INFINITE') : null;
+        const creationBlocked = allow ? 0 : (client && client.wallet_balance <= -1 ? 1 : 0);
+        db.prepare(`
+            UPDATE users
+            SET allow_negative_balance = ?,
+                negative_balance_allowed_until = ?,
+                creation_blocked = ?,
+                creation_unblocked_until = ?
+            WHERE id = ?
+        `).run(allow ? 1 : 0, allow ? until : null, creationBlocked, effectiveUntil, clientId);
         res.status(204).send();
     } catch (e: any) { res.status(500).json({ message: e.message }); }
+});
+
+router.put('/wallets/code-block', isAdmin, (req, res) => {
+    const { clientId, target = 'code', blocked, hours } = req.body;
+    if (!clientId || !['code', 'creation', 'report'].includes(target)) {
+        return res.status(400).json({ message: 'Invalid clientId or code block target.' });
+    }
+
+    try {
+        const client = db.prepare(`
+            SELECT id, role, wallet_balance, creation_blocked, creation_unblocked_until, report_blocked, report_unblocked_until
+            FROM users WHERE id = ?
+        `).get(clientId) as any;
+        if (!client) {
+            return res.status(404).json({ message: 'Client not found.' });
+        }
+
+        let untilValue: string | null = null;
+        if (!blocked) {
+            if (hours === 'INFINITE' || hours === 'infinite' || hours === null || hours === undefined || hours === '') {
+                untilValue = 'INFINITE';
+            } else {
+                const parsedHours = typeof hours === 'number' ? hours : Number(String(hours).trim());
+                if (!Number.isFinite(parsedHours) || parsedHours <= 0) {
+                    return res.status(400).json({ message: 'Unlock duration must be a positive number of hours or INFINITE (dates are not allowed).' });
+                }
+                untilValue = new Date(Date.now() + parsedHours * 3600 * 1000).toISOString();
+            }
+        }
+
+        const updateCreation = target === 'code' || target === 'creation';
+        const updateReport = target === 'code' || target === 'report';
+
+        db.transaction(() => {
+            if (updateCreation) {
+                if (blocked) {
+                    db.prepare(`
+                        UPDATE users
+                        SET creation_blocked = 1,
+                            creation_unblocked_until = NULL,
+                            allow_negative_balance = 0,
+                            negative_balance_allowed_until = NULL
+                        WHERE id = ?
+                    `).run(clientId);
+                } else {
+                    db.prepare(`
+                        UPDATE users
+                        SET creation_blocked = 0,
+                            creation_unblocked_until = ?,
+                            allow_negative_balance = 1,
+                            negative_balance_allowed_until = ?
+                        WHERE id = ?
+                    `).run(untilValue, untilValue === 'INFINITE' ? null : untilValue, clientId);
+                }
+            }
+
+            if (updateReport) {
+                if (blocked) {
+                    db.prepare(`
+                        UPDATE users
+                        SET report_blocked = 1,
+                            report_unblocked_until = NULL
+                        WHERE id = ?
+                    `).run(clientId);
+                } else {
+                    db.prepare(`
+                        UPDATE users
+                        SET report_blocked = 0,
+                            report_unblocked_until = ?
+                        WHERE id = ?
+                    `).run(untilValue, clientId);
+                }
+            }
+        })();
+
+        const updated = db.prepare(`
+            SELECT id, username, alias, branchId, role, wallet_balance,
+                   allow_negative_balance, negative_balance_allowed_until,
+                   creation_blocked, creation_unblocked_until, report_blocked, report_unblocked_until
+            FROM users WHERE id = ?
+        `).get(clientId);
+        res.json({ message: 'Code block permissions updated.', client: updated });
+    } catch (e: any) {
+        res.status(500).json({ message: e.message });
+    }
 });
 
 // Customer Management
@@ -1426,6 +1562,9 @@ router.delete('/admin/transactions/:id/revert', isAdmin, (req, res) => {
             const tx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(req.params.id) as Transaction;
             if (!tx) throw new Error("Transaction not found");
 
+            const prevBalRow = db.prepare('SELECT wallet_balance FROM users WHERE id = ?').get(tx.user_id) as { wallet_balance: number } | undefined;
+            const prevBalance = prevBalRow?.wallet_balance;
+
             // 1. If it's a receipt deduction, delete the receipt and its items
             if (tx.type === 'RECEIPT_DEDUCTION' && tx.receipt_id) {
                 db.prepare('DELETE FROM receipts WHERE id = ?').run(tx.receipt_id);
@@ -1440,6 +1579,7 @@ router.delete('/admin/transactions/:id/revert', isAdmin, (req, res) => {
 
             // 3. Delete the transaction record
             db.prepare('DELETE FROM transactions WHERE id = ?').run(req.params.id);
+            syncUserCodeLocks(db, tx.user_id, prevBalance);
         });
         transactionResult();
         res.status(204).send();
@@ -1452,11 +1592,15 @@ router.delete('/admin/transactions/:id/delete', isAdmin, (req, res) => {
             const tx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(req.params.id) as Transaction;
             if (!tx) throw new Error("Transaction not found");
 
+            const prevBalRow = db.prepare('SELECT wallet_balance FROM users WHERE id = ?').get(tx.user_id) as { wallet_balance: number } | undefined;
+            const prevBalance = prevBalRow?.wallet_balance;
+
             // 1. Revert wallet balance
             db.prepare('UPDATE users SET wallet_balance = wallet_balance + ? WHERE id = ?').run(tx.amount_deducted, tx.user_id);
 
             // 2. Delete transaction record (Keep the receipt!)
             db.prepare('DELETE FROM transactions WHERE id = ?').run(req.params.id);
+            syncUserCodeLocks(db, tx.user_id, prevBalance);
         });
         transactionResult();
         res.status(204).send();
@@ -1466,10 +1610,18 @@ router.delete('/admin/transactions/:id/delete', isAdmin, (req, res) => {
 router.delete('/admin/receipts/:id', isAdmin, (req, res) => {
     try {
         const transactionResult = db.transaction(() => {
-            const tx = db.prepare('SELECT * FROM transactions WHERE receipt_id = ?').get(req.params.id) as Transaction;
-            if (tx) {
+            const txs = db.prepare('SELECT * FROM transactions WHERE receipt_id = ?').all(req.params.id) as Transaction[];
+            const touchedUsers = new Map<number, number>();
+            for (const tx of txs) {
+                if (!touchedUsers.has(tx.user_id)) {
+                    const prevRow = db.prepare('SELECT wallet_balance FROM users WHERE id = ?').get(tx.user_id) as { wallet_balance: number } | undefined;
+                    if (prevRow) touchedUsers.set(tx.user_id, prevRow.wallet_balance);
+                }
                 db.prepare('UPDATE users SET wallet_balance = wallet_balance + ? WHERE id = ?').run(tx.amount_deducted, tx.user_id);
                 db.prepare('DELETE FROM transactions WHERE id = ?').run(tx.id);
+            }
+            for (const [uid, prevBal] of touchedUsers.entries()) {
+                syncUserCodeLocks(db, uid, prevBal);
             }
             db.prepare('DELETE FROM receipts WHERE id = ?').run(req.params.id);
         });
@@ -1481,10 +1633,18 @@ router.delete('/admin/receipts/:id', isAdmin, (req, res) => {
 router.delete('/admin/receipts/:id/revert', isAdmin, (req, res) => {
     try {
         const transactionResult = db.transaction(() => {
-            const tx = db.prepare('SELECT * FROM transactions WHERE receipt_id = ?').get(req.params.id) as Transaction;
-            if (tx) {
+            const txs = db.prepare('SELECT * FROM transactions WHERE receipt_id = ?').all(req.params.id) as Transaction[];
+            const touchedUsers = new Map<number, number>();
+            for (const tx of txs) {
+                if (!touchedUsers.has(tx.user_id)) {
+                    const prevRow = db.prepare('SELECT wallet_balance FROM users WHERE id = ?').get(tx.user_id) as { wallet_balance: number } | undefined;
+                    if (prevRow) touchedUsers.set(tx.user_id, prevRow.wallet_balance);
+                }
                 db.prepare('UPDATE users SET wallet_balance = wallet_balance + ? WHERE id = ?').run(tx.amount_deducted, tx.user_id);
                 db.prepare('DELETE FROM transactions WHERE id = ?').run(tx.id);
+            }
+            for (const [uid, prevBal] of touchedUsers.entries()) {
+                syncUserCodeLocks(db, uid, prevBal);
             }
             db.prepare('DELETE FROM receipts WHERE id = ?').run(req.params.id);
         });
@@ -1596,27 +1756,15 @@ router.get('/reports/:id/download', isAuthenticated, (req, res) => {
             return res.status(403).json({ message: 'Forbidden: Unauthorized report download.' });
         }
 
-        // Enforce negative balance viewing lock for B2B clients (-1 or less)
+        // Enforce Report Block / negative balance viewing lock for B2B clients (-1 or less)
         if (user.role === 'CLIENT') {
-            const client = db.prepare('SELECT wallet_balance, allow_negative_balance, negative_balance_allowed_until FROM users WHERE id = ?').get(user.id) as any;
-            if (client) {
-                let isNegativeAllowed = false;
-                if (client.wallet_balance > -1) {
-                    isNegativeAllowed = true;
-                } else if (client.allow_negative_balance) {
-                    if (client.negative_balance_allowed_until) {
-                        const untilDate = new Date(client.negative_balance_allowed_until);
-                        if (untilDate >= new Date()) {
-                            isNegativeAllowed = true;
-                        }
-                    } else {
-                        isNegativeAllowed = true;
-                    }
-                }
-
-                if (!isNegativeAllowed) {
-                    return res.status(403).json({ message: "Viewing blocked: Report viewing is locked for negative balance (-1 or less)." });
-                }
+            const client = db.prepare(`
+                SELECT wallet_balance, allow_negative_balance, negative_balance_allowed_until,
+                       report_blocked, report_unblocked_until
+                FROM users WHERE id = ?
+            `).get(user.id) as any;
+            if (isClientReportBlocked(client)) {
+                return res.status(403).json({ message: "Viewing blocked: Report viewing is locked due to Code Block / negative balance (-1 or less)." });
             }
         }
 

@@ -206,6 +206,8 @@ export const apiService = {
   // --- Admin: Wallet Management ---
   updateWallet: (clientId: number, action: 'add' | 'deduct' | 'settle', amount?: number, notes?: string): Promise<void> => apiFetch('/wallets/update', { method: 'PUT', body: JSON.stringify({ clientId, action, amount, notes }) }),
   updateWalletPermissions: (clientId: number, allow: boolean, until?: string): Promise<void> => apiFetch('/wallets/permissions', { method: 'PUT', body: JSON.stringify({ clientId, allow, until }) }),
+  updateCodeBlock: (clientId: number, target: 'code' | 'creation' | 'report', blocked: boolean, hours?: number | 'INFINITE'): Promise<{ message: string; client: User }> =>
+    apiFetch('/wallets/code-block', { method: 'PUT', body: JSON.stringify({ clientId, target, blocked, hours }) }),
 
   // --- Admin: Customer Management ---
   updateCustomer: (customerData: Customer): Promise<void> => apiFetch(`/customers/${customerData.id}`, { method: 'PUT', body: JSON.stringify(customerData) }),

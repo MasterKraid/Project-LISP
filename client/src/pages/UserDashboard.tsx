@@ -67,11 +67,18 @@ const UserDashboard: React.FC = () => {
         }
       }).catch(console.error);
 
+      const isUntilValid = (until?: string | null) => {
+        if (!until) return false;
+        if (until === 'INFINITE') return true;
+        const d = new Date(until);
+        return !isNaN(d.getTime()) && d >= new Date();
+      };
       let isNegativeAllowed = false;
-      if (user.allow_negative_balance) {
+      if (isUntilValid(user.creation_unblocked_until) || isUntilValid(user.report_unblocked_until)) {
+        isNegativeAllowed = true;
+      } else if (!user.creation_blocked && !user.report_blocked && user.allow_negative_balance) {
         if (user.negative_balance_allowed_until) {
-          const until = new Date(user.negative_balance_allowed_until);
-          if (until >= new Date()) isNegativeAllowed = true;
+          if (isUntilValid(user.negative_balance_allowed_until)) isNegativeAllowed = true;
         } else {
           isNegativeAllowed = true;
         }

@@ -36,6 +36,10 @@ export function createTestDb() {
             wallet_balance REAL NOT NULL DEFAULT 0,
             allow_negative_balance BOOLEAN NOT NULL DEFAULT 0,
             negative_balance_allowed_until TEXT,
+            creation_blocked BOOLEAN NOT NULL DEFAULT 0,
+            creation_unblocked_until TEXT,
+            report_blocked BOOLEAN NOT NULL DEFAULT 0,
+            report_unblocked_until TEXT,
             master_data_entry BOOLEAN NOT NULL DEFAULT 0,
             FOREIGN KEY (branchId) REFERENCES branches(id)
         );
@@ -94,6 +98,7 @@ export function createTestDb() {
             payment_method TEXT NOT NULL,
             referred_by TEXT,
             notes TEXT,
+            patient_notes TEXT,
             num_tests INTEGER,
             logo_path TEXT,
             created_by_user_id INTEGER NOT NULL,

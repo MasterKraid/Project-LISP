@@ -190,6 +190,75 @@ try {
 }
 
 
+// MIGRATION: Check if 'master_packages' table has 'code_name'
+try {
+    const tableInfo = db.prepare("PRAGMA table_info(master_packages)").all() as any[];
+    const hasCodeName = tableInfo.some(col => col.name === 'code_name');
+
+    if (tableInfo.length > 0 && !hasCodeName) {
+        console.log("Migrating database: Adding code_name column to master_packages...");
+        db.prepare("ALTER TABLE master_packages ADD COLUMN code_name TEXT").run();
+    }
+} catch (error) {
+    console.error("Migration check failed for master_packages code_name:", error);
+}
+
+// MIGRATION: Check if 'receipts' table has 'patient_notes'
+try {
+    const tableInfo = db.prepare("PRAGMA table_info(receipts)").all() as any[];
+    const hasPatientNotes = tableInfo.some(col => col.name === 'patient_notes');
+
+    if (tableInfo.length > 0 && !hasPatientNotes) {
+        console.log("Migrating database: Adding patient_notes column to receipts...");
+        db.prepare("ALTER TABLE receipts ADD COLUMN patient_notes TEXT").run();
+    }
+} catch (error) {
+    console.error("Migration check failed for receipts patient_notes:", error);
+}
+
+// MIGRATION: Check if 'users' table has Code Block columns (creation_blocked, creation_unblocked_until, report_blocked, report_unblocked_until)
+try {
+    const tableInfo = db.prepare("PRAGMA table_info(users)").all() as any[];
+    if (tableInfo.length > 0) {
+        const colNames = new Set(tableInfo.map(col => col.name));
+        let addedCols = false;
+        if (!colNames.has('creation_blocked')) {
+            console.log("Migrating database: Adding creation_blocked column to users...");
+            db.prepare("ALTER TABLE users ADD COLUMN creation_blocked BOOLEAN NOT NULL DEFAULT 0").run();
+            addedCols = true;
+        }
+        if (!colNames.has('creation_unblocked_until')) {
+            console.log("Migrating database: Adding creation_unblocked_until column to users...");
+            db.prepare("ALTER TABLE users ADD COLUMN creation_unblocked_until TEXT").run();
+        }
+        if (!colNames.has('report_blocked')) {
+            console.log("Migrating database: Adding report_blocked column to users...");
+            db.prepare("ALTER TABLE users ADD COLUMN report_blocked BOOLEAN NOT NULL DEFAULT 0").run();
+            addedCols = true;
+        }
+        if (!colNames.has('report_unblocked_until')) {
+            console.log("Migrating database: Adding report_unblocked_until column to users...");
+            db.prepare("ALTER TABLE users ADD COLUMN report_unblocked_until TEXT").run();
+        }
+        if (addedCols) {
+            // Enforce initial Code Block state strictly from wallet_balance <= -1 without carrying over legacy negative-allowed dates
+            db.prepare(`
+                UPDATE users
+                SET allow_negative_balance = 0,
+                    negative_balance_allowed_until = NULL,
+                    creation_blocked = CASE WHEN wallet_balance <= -1 THEN 1 ELSE 0 END,
+                    report_blocked = CASE WHEN wallet_balance <= -1 THEN 1 ELSE 0 END,
+                    creation_unblocked_until = NULL,
+                    report_unblocked_until = NULL
+                WHERE role = 'CLIENT'
+            `).run();
+        }
+    }
+} catch (error) {
+    console.error("Migration check failed for users code block columns:", error);
+}
+
+
 console.log('Database connected at', dbPath);
 
 const schema = `
@@ -241,6 +310,10 @@ const schema = `
         wallet_balance REAL NOT NULL DEFAULT 0,
         allow_negative_balance BOOLEAN NOT NULL DEFAULT 0,
         negative_balance_allowed_until TEXT,
+        creation_blocked BOOLEAN NOT NULL DEFAULT 0,
+        creation_unblocked_until TEXT,
+        report_blocked BOOLEAN NOT NULL DEFAULT 0,
+        report_unblocked_until TEXT,
         master_data_entry BOOLEAN NOT NULL DEFAULT 0,
         FOREIGN KEY (branchId) REFERENCES branches(id)
     );
@@ -308,6 +381,7 @@ const schema = `
         payment_method TEXT NOT NULL,
         referred_by TEXT,
         notes TEXT,
+        patient_notes TEXT,
         num_tests INTEGER,
         logo_path TEXT,
         created_by_user_id INTEGER NOT NULL,
@@ -387,6 +461,7 @@ const schema = `
     CREATE TABLE IF NOT EXISTS master_packages (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+        code_name TEXT,
         created_at TEXT NOT NULL
     );
 

@@ -129,7 +129,15 @@ export function resolveItemMotherCost(
         }
     }
 
-    // 3. Fallback code lookup from packages table
+    // 3. Item-list specific code lookup first (prevents another lab's code from leaking), then global fallback
+    if (item.package_list_id) {
+        const ownPkgCodeRow = (customDb ?
+            targetDb.prepare("SELECT code_name FROM packages WHERE package_list_id = ? AND UPPER(TRIM(name)) = ? AND code_name IS NOT NULL AND code_name != '' LIMIT 1").get(item.package_list_id, nameUpper) :
+            targetDb.prepare("SELECT code_name FROM packages WHERE package_list_id = ? AND UPPER(TRIM(name)) = ? AND code_name IS NOT NULL AND code_name != '' LIMIT 1").get(item.package_list_id, nameUpper)) as { code_name?: string } | undefined;
+        if (ownPkgCodeRow && ownPkgCodeRow.code_name) {
+            code_name = ownPkgCodeRow.code_name.trim().toUpperCase();
+        }
+    }
     if (!code_name) {
         const pkgCodeRow = customDb ?
             targetDb.prepare("SELECT code_name FROM packages WHERE UPPER(TRIM(name)) = ? AND code_name IS NOT NULL AND code_name != '' LIMIT 1").get(nameUpper) :
@@ -142,40 +150,44 @@ export function resolveItemMotherCost(
     // 4. Find Mother List for the item
     let targetMotherListId: number | null = null;
     if (item.package_list_id) {
-        // 4a. Highest Priority: Direct parent_package_list_id mapping
+        const labRow = (customDb ?
+            targetDb.prepare('SELECT lab_id FROM lab_package_lists WHERE package_list_id = ? LIMIT 1').get(item.package_list_id) :
+            getLabForListStmt.get(item.package_list_id)) as { lab_id: number } | undefined;
+
+        // 4a. Highest Priority: Direct parent_package_list_id mapping (only if it belongs to the same lab or item has no lab)
         const parentRow = (customDb ?
             targetDb.prepare('SELECT parent_package_list_id FROM package_lists WHERE id = ?').get(item.package_list_id) :
             getParentListStmt.get(item.package_list_id)) as { parent_package_list_id?: number | null } | undefined;
 
         if (parentRow && parentRow.parent_package_list_id) {
-            targetMotherListId = parentRow.parent_package_list_id;
+            const parentLabRow = (customDb ?
+                targetDb.prepare('SELECT lab_id FROM lab_package_lists WHERE package_list_id = ? LIMIT 1').get(parentRow.parent_package_list_id) :
+                getLabForListStmt.get(parentRow.parent_package_list_id)) as { lab_id: number } | undefined;
+            if (!labRow || !parentLabRow || labRow.lab_id === parentLabRow.lab_id) {
+                targetMotherListId = parentRow.parent_package_list_id;
+            }
         }
 
         // 4b. Secondary Priority: Mother list associated through lab assignment
-        if (!targetMotherListId) {
-            const labRow = customDb ?
-                targetDb.prepare('SELECT lab_id FROM lab_package_lists WHERE package_list_id = ? LIMIT 1').get(item.package_list_id) :
-                getLabForListStmt.get(item.package_list_id) as { lab_id: number } | undefined;
-            if (labRow && labRow.lab_id) {
-                const motherListRow = customDb ?
-                    targetDb.prepare(`
-                        SELECT pl.id, pl.name 
-                        FROM package_lists pl 
-                        JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id 
-                        JOIN labs l ON lpl.lab_id = l.id
-                        WHERE lpl.lab_id = ? 
-                          AND pl.name NOT LIKE '%from%' 
-                          AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
-                        ORDER BY 
-                          l.is_deleted ASC,
-                          CASE WHEN pl.name LIKE '[DELETED]%' THEN 1 ELSE 0 END ASC,
-                          CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC,
-                          pl.id DESC 
-                        LIMIT 1
-                    `).get(labRow.lab_id, labRow.lab_id) :
-                    getMotherListForLabStmt.get(labRow.lab_id, labRow.lab_id) as { id: number; name: string } | undefined;
-                if (motherListRow) targetMotherListId = motherListRow.id;
-            }
+        if (!targetMotherListId && labRow && labRow.lab_id) {
+            const motherListRow = customDb ?
+                targetDb.prepare(`
+                    SELECT pl.id, pl.name 
+                    FROM package_lists pl 
+                    JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id 
+                    JOIN labs l ON lpl.lab_id = l.id
+                    WHERE lpl.lab_id = ? 
+                      AND pl.name NOT LIKE '%from%' 
+                      AND (pl.name LIKE '% Mother Ratelist%' OR pl.name LIKE '[M]%' OR pl.name LIKE '%[M]')
+                    ORDER BY 
+                      l.is_deleted ASC,
+                      CASE WHEN pl.name LIKE '[DELETED]%' THEN 1 ELSE 0 END ASC,
+                      CASE WHEN pl.name = (SELECT name || ' Mother Ratelist' FROM labs WHERE id = ?) THEN 0 ELSE 1 END ASC,
+                      pl.id DESC 
+                    LIMIT 1
+                `).get(labRow.lab_id, labRow.lab_id) :
+                getMotherListForLabStmt.get(labRow.lab_id, labRow.lab_id) as { id: number; name: string } | undefined;
+            if (motherListRow) targetMotherListId = motherListRow.id;
         }
     }
 
@@ -238,7 +250,7 @@ export function resolveItemMotherCost(
         let match = queryExact(targetMotherListId, nameUpper) as { b2b_price: number; code_name?: string } | undefined;
         if (match) {
             motherPrice = match.b2b_price;
-            if (match.code_name) resolvedCode = match.code_name;
+            if (match.code_name && !resolvedCode) resolvedCode = match.code_name;
         }
 
         // 5b. Canonical name from alias
@@ -246,7 +258,7 @@ export function resolveItemMotherCost(
             match = queryExact(targetMotherListId, canonicalName) as { b2b_price: number; code_name?: string } | undefined;
             if (match) {
                 motherPrice = match.b2b_price;
-                if (match.code_name) resolvedCode = match.code_name;
+                if (match.code_name && !resolvedCode) resolvedCode = match.code_name;
             }
         }
 

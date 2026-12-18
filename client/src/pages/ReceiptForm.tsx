@@ -62,6 +62,7 @@ const ReceiptForm: React.FC = () => {
         referred_by: 'DR. SELF',
         payment_method: 'Cash',
         notes: '',
+        patient_notes: '',
     });
     const [showPreview, setShowPreview] = useState(false);
 
@@ -178,7 +179,8 @@ const ReceiptForm: React.FC = () => {
                         num_tests: receipt.num_tests?.toString() || '',
                         referred_by: receipt.referred_by || 'DR. SELF',
                         payment_method: receipt.payment_method,
-                        notes: receipt.notes || ''
+                        notes: receipt.notes || '',
+                        patient_notes: receipt.patient_notes || ''
                     });
 
                     // Load items and preserve their prices
@@ -617,6 +619,7 @@ const ReceiptForm: React.FC = () => {
                 referred_by: 'DR. SELF',
                 payment_method: 'Cash',
                 notes: '',
+                patient_notes: '',
             });
             setShowPreview(false);
             setStep(1);
@@ -977,6 +980,18 @@ const ReceiptForm: React.FC = () => {
                 <button type="button" onClick={addItem} disabled={!selectedListId} className="w-full md:w-auto mt-2 px-6 py-2.5 bg-slate-800 text-white rounded-xl text-sm font-bold shadow-lg shadow-slate-200 flex items-center justify-center gap-2 transition-transform active:scale-95 disabled:bg-slate-300">
                     <i className="fa-solid fa-plus"></i> Add Another Test
                 </button>
+
+                {/* Patient Notes (Clinical History) - visible for all user types */}
+                <div className="pt-2">
+                    <label className="text-xs font-bold text-slate-400 uppercase block mb-1">Patient Notes:</label>
+                    <textarea
+                        value={details.patient_notes}
+                        onChange={e => setDetails({ ...details, patient_notes: e.target.value })}
+                        rows={2}
+                        className="w-full p-3 border border-slate-200 rounded-xl text-sm"
+                        placeholder="Clinical History, etc..."
+                    />
+                </div>
             </fieldset>
         </div>
     );
@@ -1119,6 +1134,7 @@ const ReceiptForm: React.FC = () => {
                             <table className="min-w-full text-sm">
                                 <thead className="bg-slate-50">
                                     <tr>
+                                        <th className="p-3 text-left font-bold text-slate-600 w-10">#</th>
                                         <th className="p-3 text-left font-bold text-slate-600">Package</th>
                                         {isClientMode ? (
                                             showB2BDetails && <th className="p-3 text-right font-bold text-slate-600">B2B</th>
@@ -1130,6 +1146,7 @@ const ReceiptForm: React.FC = () => {
                                 <tbody className="divide-y divide-slate-100">
                                     {items.filter(i => i.name).map((item, idx) => (
                                         <tr key={idx}>
+                                            <td className="p-3 text-slate-400 font-mono font-bold">{idx + 1}</td>
                                             <td className="p-3 font-medium">{item.name}</td>
                                             {isClientMode && showB2BDetails && <td className="p-3 text-right text-green-600 font-bold">₹{item.b2b_price.toFixed(0)}</td>}
                                             <td className="p-3 text-right text-slate-400">₹{item.mrp.toFixed(0)}</td>
@@ -1139,6 +1156,12 @@ const ReceiptForm: React.FC = () => {
                                 </tbody>
                             </table>
                         </div>
+                        {details.patient_notes && details.patient_notes.trim() !== '' && (
+                            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900">
+                                <span className="font-black uppercase tracking-wider text-[10px] text-amber-700 block mb-0.5">Patient Notes:</span>
+                                <span className="whitespace-pre-line">{details.patient_notes}</span>
+                            </div>
+                        )}
                     </section>
 
                     {isClientMode ? (
@@ -1188,8 +1211,25 @@ const ReceiptForm: React.FC = () => {
         );
     }
 
+    const effectiveClientForBlock = actingAsClient || (user?.role === 'CLIENT' ? user : null);
+    const isCreationBlockedNotice = Boolean(
+        effectiveClientForBlock &&
+        effectiveClientForBlock.wallet_balance <= -1 &&
+        effectiveClientForBlock.creation_blocked &&
+        !(
+            effectiveClientForBlock.creation_unblocked_until === 'INFINITE' ||
+            (effectiveClientForBlock.creation_unblocked_until && new Date(effectiveClientForBlock.creation_unblocked_until) >= new Date())
+        )
+    );
+
     return (
         <div className="p-4 sm:p-8 max-w-5xl mx-auto min-h-screen">
+            {isCreationBlockedNotice && (
+                <div className="bg-rose-50 border border-rose-200 text-rose-800 p-4 rounded-2xl mb-6 text-sm font-bold flex items-start gap-3 shadow-sm">
+                    <i className="fa-solid fa-lock text-rose-600 text-xl shrink-0 mt-0.5"></i>
+                    <span>Creation Block is active due to negative wallet balance (&le; -1). Please settle your balance or contact admin for a temporary unlock.</span>
+                </div>
+            )}
             {isLocked && (
                 <div className="bg-red-50 border border-red-250 text-red-850 p-4 rounded-2xl mb-6 text-sm font-bold flex items-start gap-3 shadow-sm animate-pulse border-dashed">
                     <i className="fa-solid fa-lock text-red-650 text-xl shrink-0 mt-0.5 animate-bounce"></i>

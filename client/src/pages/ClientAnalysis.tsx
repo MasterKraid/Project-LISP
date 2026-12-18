@@ -5,14 +5,13 @@ import PageHeader from '../components/PageHeader';
 interface DailyStat {
   count: number;
   spend: number;
-  profit: number;
+  mrp: number;
 }
 
 interface ClientStats {
   total_orders: number;
+  total_patients?: number;
   total_spend: number;
-  total_savings: number;
-  total_profit: number;
   wallet_balance: number;
   current_month_mrp: number;
   current_month_b2b: number;
@@ -30,17 +29,24 @@ interface TrendMonth {
 }
 
 interface DailyTrendItem {
+  day: number;
   date: string;
   label: string;
+  exists?: boolean;
+  isToday?: boolean;
   count: number;
   spend: number;
-  profit: number;
+  mrp: number;
 }
 
 const ClientAnalysis: React.FC = () => {
   const [stats, setStats] = useState<ClientStats | null>(null);
   const [trend, setTrend] = useState<TrendMonth[]>([]);
   const [dailyTrend, setDailyTrend] = useState<DailyTrendItem[]>([]);
+  const [lastMonthDailyTrend, setLastMonthDailyTrend] = useState<DailyTrendItem[]>([]);
+  const [currentMonthLabel, setCurrentMonthLabel] = useState<string>('');
+  const [lastMonthLabel, setLastMonthLabel] = useState<string>('');
+  const [showLastMonthOverlay, setShowLastMonthOverlay] = useState<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<'BI' | 'ADVANCED'>('BI');
   const [timeframe, setTimeframe] = useState<number | 'lifetime'>(3);
@@ -53,6 +59,9 @@ const ClientAnalysis: React.FC = () => {
         setStats(data.stats);
         setTrend(data.trend || []);
         setDailyTrend(data.dailyTrend || []);
+        setLastMonthDailyTrend(data.lastMonthDailyTrend || []);
+        setCurrentMonthLabel(data.currentMonthLabel || 'This Month');
+        setLastMonthLabel(data.lastMonthLabel || 'Last Month');
       } catch (err) {
         console.error('Failed to load B2B client analysis', err);
       } finally {
@@ -258,7 +267,7 @@ const ClientAnalysis: React.FC = () => {
                     ₹{(stats?.today?.spend || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    {stats?.today?.count || 0} tests • Profit: <span className="text-emerald-600 font-bold">₹{(stats?.today?.profit || 0).toFixed(0)}</span>
+                    {stats?.today?.count || 0} patients , Total MRP: <span className="text-sky-700 font-bold">₹{(stats?.today?.mrp || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}</span>
                   </div>
                 </div>
                 <div className="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-sm font-bold">
@@ -273,7 +282,7 @@ const ClientAnalysis: React.FC = () => {
                     ₹{(stats?.yesterday?.spend || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    {stats?.yesterday?.count || 0} tests • Profit: <span className="text-emerald-600 font-bold">₹{(stats?.yesterday?.profit || 0).toFixed(0)}</span>
+                    {stats?.yesterday?.count || 0} patients , Total MRP: <span className="text-sky-700 font-bold">₹{(stats?.yesterday?.mrp || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}</span>
                   </div>
                 </div>
                 <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center text-sm font-bold">
@@ -288,7 +297,7 @@ const ClientAnalysis: React.FC = () => {
                     ₹{(stats?.day_before?.spend || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}
                   </div>
                   <div className="text-[10px] text-slate-500 mt-0.5">
-                    {stats?.day_before?.count || 0} tests • Profit: <span className="text-emerald-600 font-bold">₹{(stats?.day_before?.profit || 0).toFixed(0)}</span>
+                    {stats?.day_before?.count || 0} patients , Total MRP: <span className="text-sky-700 font-bold">₹{(stats?.day_before?.mrp || 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })}</span>
                   </div>
                 </div>
                 <div className="w-10 h-10 rounded-xl bg-slate-100 text-slate-600 flex items-center justify-center text-sm font-bold">
@@ -297,114 +306,9 @@ const ClientAnalysis: React.FC = () => {
               </div>
             </div>
 
-            {/* Visual Charts & Top Tests Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 pt-2">
-              {/* Left Column: Volume Trend Chart */}
-              <fieldset className="lg:col-span-7 border-2 border-gray-300 p-4 md:p-6 rounded-xl bg-white shadow-sm flex flex-col justify-between min-w-0">
-                <legend className="px-3 flex items-center gap-2">
-                  <div className="w-7 h-7 rounded bg-indigo-600 flex items-center justify-center text-white shadow-sm">
-                    <i className="fa-solid fa-chart-column text-xs"></i>
-                  </div>
-                  <span className="text-base font-bold text-gray-800 uppercase tracking-tight">Spends & Volume Trend</span>
-                </legend>
-
-                <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-2 px-1">
-                  Monthly spend and invoice count trend for B2B portal
-                </p>
-
-                {chartTrend.length === 0 ? (
-                  <div className="flex flex-col items-center justify-center py-16 text-slate-400 italic text-xs font-bold uppercase tracking-wider">
-                    No volume trend details available.
-                  </div>
-                ) : (
-                  <div className="w-full mt-6 overflow-x-auto">
-                    <svg
-                      viewBox={`0 0 ${chartWidth} ${chartHeight + 40}`}
-                      className="w-full min-w-[400px] h-auto overflow-visible select-none"
-                    >
-                      {/* Grid Lines */}
-                      {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
-                        const y = 10 + chartHeight * (1 - ratio);
-                        return (
-                          <g key={idx}>
-                            <line
-                              x1="40"
-                              y1={y}
-                              x2={chartWidth - 10}
-                              y2={y}
-                              stroke="#e2e8f0"
-                              strokeWidth="1"
-                              strokeDasharray="4 4"
-                            />
-                            <text x="32" y={y + 3} className="text-[9px] font-bold text-slate-400 text-right font-mono" textAnchor="end">
-                              ₹{Math.round(maxSpend * ratio)}
-                            </text>
-                          </g>
-                        );
-                      })}
-
-                      {/* Render Bars */}
-                      {chartTrend.map((t, idx) => {
-                        const colWidth = (chartWidth - 50) / chartTrend.length;
-                        const x = 50 + idx * colWidth;
-                        const barWidth = colWidth * 0.45;
-                        const barHeight = (t.spend / maxSpend) * chartHeight;
-                        const barY = 10 + chartHeight - barHeight;
-
-                        return (
-                          <g key={idx} className="group cursor-pointer">
-                            <rect
-                              x={x}
-                              y={barY}
-                              width={barWidth}
-                              height={barHeight}
-                              fill="url(#indigoGrad)"
-                              rx="4"
-                              className="transition-all duration-200 hover:brightness-95 hover:shadow"
-                            />
-                            <text
-                              x={x + barWidth / 2}
-                              y={barY - 5}
-                              className="text-[9px] font-black text-indigo-700 opacity-0 group-hover:opacity-100 transition-opacity text-center font-mono"
-                              textAnchor="middle"
-                            >
-                              ₹{t.spend}
-                            </text>
-                            {/* X-axis labels */}
-                            <text
-                              x={x + barWidth / 2}
-                              y={15 + chartHeight + 10}
-                              className="text-[10px] font-bold text-slate-500 text-center uppercase tracking-wide"
-                              textAnchor="middle"
-                            >
-                              {formatMonthName(t.month)}
-                            </text>
-                            <text
-                              x={x + barWidth / 2}
-                              y={15 + chartHeight + 24}
-                              className="text-[9px] font-black bg-indigo-100 text-indigo-700 px-1 rounded-full text-center font-mono"
-                              textAnchor="middle"
-                            >
-                              {t.count} Invoices
-                            </text>
-                          </g>
-                        );
-                      })}
-
-                      {/* Gradients */}
-                      <defs>
-                        <linearGradient id="indigoGrad" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="0%" stopColor="#4f46e5" />
-                          <stop offset="100%" stopColor="#818cf8" stopOpacity="0.4" />
-                        </linearGradient>
-                      </defs>
-                    </svg>
-                  </div>
-                )}
-              </fieldset>
-
-              {/* Right Column: Day-to-Day Volume Trend Chart (ANL-3) */}
-              <fieldset className="lg:col-span-5 border-2 border-gray-300 p-4 md:p-6 rounded-xl bg-white shadow-sm flex flex-col justify-between min-w-0">
+            {/* Full-Width Day-to-Day Volume Trend Chart (31-day Calendar Month + Optional Last Month Overlay) */}
+            <div className="pt-2">
+              <fieldset className="border-2 border-gray-300 p-4 md:p-6 rounded-xl bg-white shadow-sm flex flex-col justify-between min-w-0">
                 <legend className="px-3 flex items-center gap-2">
                   <div className="w-7 h-7 rounded bg-emerald-600 flex items-center justify-center text-white shadow-sm">
                     <i className="fa-solid fa-calendar-day text-xs"></i>
@@ -412,51 +316,79 @@ const ClientAnalysis: React.FC = () => {
                   <span className="text-base font-bold text-gray-800 uppercase tracking-tight">Day-to-Day Volume Trend</span>
                 </legend>
 
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-1 mb-2 px-1">
-                  <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    14-day daily patient orders and revenue overview
-                  </p>
+                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 mb-3 px-1">
+                  <div>
+                    <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                      {currentMonthLabel || 'This Month'} daily patients &amp; Total B2B overview (Days 1–31)
+                    </p>
+                    {showLastMonthOverlay && (
+                      <div className="flex items-center gap-3 mt-1 text-[10px] font-bold text-slate-500">
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-emerald-600 inline-block"></span>
+                          {currentMonthLabel || 'This Month'} (Foreground)
+                        </span>
+                        <span className="inline-flex items-center gap-1.5">
+                          <span className="w-2.5 h-2.5 rounded-sm bg-indigo-300/80 border border-indigo-400 inline-block"></span>
+                          {lastMonthLabel || 'Last Month'} (Background)
+                        </span>
+                      </div>
+                    )}
+                  </div>
                   <div className="flex items-center gap-2 text-[9px] font-black uppercase font-mono">
-                    <span className="text-indigo-600 bg-indigo-50 px-1.5 py-0.5 rounded">
-                      {dailyTrend.reduce((s, d) => s + d.count, 0)} Orders
+                    <span className="text-indigo-600 bg-indigo-50 px-2 py-1 rounded border border-indigo-100">
+                      {dailyTrend.reduce((s, d) => s + d.count, 0)} Patients
                     </span>
-                    <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded">
-                      ₹{dailyTrend.reduce((s, d) => s + d.profit, 0).toLocaleString('en-IN', { minimumFractionDigits: 0 })} Profit
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowLastMonthOverlay(prev => !prev)}
+                      className={`px-2.5 py-1 rounded border transition-all flex items-center gap-1.5 cursor-pointer ${
+                        showLastMonthOverlay
+                          ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+                      }`}
+                      title="Superimpose last month's daily patient volume behind this month"
+                    >
+                      <i className="fa-solid fa-layer-group"></i>
+                      <span>{showLastMonthOverlay ? 'Hide Last Month' : 'Compare Last Month'}</span>
+                    </button>
                   </div>
                 </div>
 
                 {dailyTrend.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-20 text-slate-400 italic text-xs font-bold uppercase tracking-wider flex-grow">
-                    No daily activity recorded in the past 14 days.
+                    No daily patient activity recorded for this month.
                   </div>
                 ) : (
-                  <div className="w-full mt-4 flex-grow flex flex-col justify-end overflow-x-auto">
+                  <div className="w-full mt-2 flex-grow flex flex-col justify-end overflow-x-auto pb-2">
                     {(() => {
-                      const maxDailyCount = Math.max(...dailyTrend.map(d => d.count), 4);
-                      const dailyWidth = 420;
-                      const dailyHeight = 140;
-                      const colWidth = (dailyWidth - 30) / Math.max(dailyTrend.length, 1);
+                      const maxCurCount = Math.max(...dailyTrend.map(d => d.count), 4);
+                      const maxPrevCount = showLastMonthOverlay
+                        ? Math.max(...lastMonthDailyTrend.map(d => d.count), 0)
+                        : 0;
+                      const maxDailyCount = Math.max(maxCurCount, maxPrevCount, 4);
+                      const dailyWidth = 930;
+                      const dailyHeight = 160;
+                      const colWidth = (dailyWidth - 40) / Math.max(dailyTrend.length, 1);
 
                       return (
                         <svg
-                          viewBox={`0 0 ${dailyWidth} ${dailyHeight + 40}`}
-                          className="w-full min-w-[340px] h-auto overflow-visible select-none"
+                          viewBox={`0 0 ${dailyWidth} ${dailyHeight + 44}`}
+                          className="w-full min-w-[860px] h-auto overflow-visible select-none"
                         >
                           <defs>
                             <linearGradient id="emeraldDailyGrad" x1="0" y1="0" x2="0" y2="1">
                               <stop offset="0%" stopColor="#059669" />
-                              <stop offset="100%" stopColor="#34d399" stopOpacity="0.4" />
+                              <stop offset="100%" stopColor="#34d399" stopOpacity="0.45" />
                             </linearGradient>
                           </defs>
 
                           {/* Grid Lines */}
-                          {[0, 0.5, 1].map((ratio, idx) => {
+                          {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
                             const y = 10 + dailyHeight * (1 - ratio);
                             return (
                               <g key={idx}>
                                 <line
-                                  x1="25"
+                                  x1="30"
                                   y1={y}
                                   x2={dailyWidth - 10}
                                   y2={y}
@@ -464,76 +396,130 @@ const ClientAnalysis: React.FC = () => {
                                   strokeWidth="1"
                                   strokeDasharray="3 3"
                                 />
-                                <text x="20" y={y + 3} className="text-[8px] font-bold text-slate-400 text-right font-mono" textAnchor="end">
+                                <text x="24" y={y + 3} className="text-[9px] font-bold text-slate-400 text-right font-mono" textAnchor="end">
                                   {Math.round(maxDailyCount * ratio)}
                                 </text>
                               </g>
                             );
                           })}
 
-                          {/* Bars */}
+                          {/* Bars (Background: Last Month when toggled; Foreground: This Month) */}
                           {dailyTrend.map((d, idx) => {
-                            const x = 30 + idx * colWidth;
-                            const barW = Math.max(8, colWidth * 0.65);
-                            const barH = d.count > 0 ? Math.max(6, (d.count / maxDailyCount) * dailyHeight) : 2;
+                            const lm = lastMonthDailyTrend[idx];
+                            const x = 34 + idx * colWidth;
+                            const bgBarW = Math.max(12, colWidth * 0.76);
+                            const fgBarW = showLastMonthOverlay ? Math.max(8, colWidth * 0.48) : Math.max(10, colWidth * 0.65);
+
+                            const barH = d.exists === false ? 0 : (d.count > 0 ? Math.max(6, (d.count / maxDailyCount) * dailyHeight) : 2);
                             const barY = 10 + dailyHeight - barH;
-                            const isToday = idx === dailyTrend.length - 1;
+
+                            const lmCount = lm?.count || 0;
+                            const lmBarH = (showLastMonthOverlay && lm && lm.exists !== false)
+                              ? (lmCount > 0 ? Math.max(6, (lmCount / maxDailyCount) * dailyHeight) : 2)
+                              : 0;
+                            const lmBarY = 10 + dailyHeight - lmBarH;
+
+                            const isToday = Boolean(d.isToday);
+                            const tooltipWidth = showLastMonthOverlay ? 148 : 114;
+                            const tooltipHeight = showLastMonthOverlay ? 46 : 32;
+                            const topBarY = showLastMonthOverlay ? Math.min(barY, lmBarY) : barY;
+                            const tooltipX = Math.min(Math.max(10, x + colWidth / 2 - tooltipWidth / 2), dailyWidth - tooltipWidth - 8);
+                            const tooltipY = Math.max(2, topBarY - tooltipHeight - 6);
 
                             return (
-                              <g key={idx} className="group cursor-pointer">
+                              <g key={d.day || idx} className="group cursor-pointer">
+                                {/* Invisible hover hit target covering full column height */}
                                 <rect
-                                  x={x + (colWidth - barW) / 2}
-                                  y={barY}
-                                  width={barW}
-                                  height={barH}
-                                  fill={d.count > 0 ? (isToday ? '#0d9488' : 'url(#emeraldDailyGrad)') : '#e2e8f0'}
-                                  rx="3"
-                                  className="transition-all duration-200 hover:brightness-90"
+                                  x={x}
+                                  y={10}
+                                  width={colWidth}
+                                  height={dailyHeight}
+                                  fill="transparent"
                                 />
-                                {/* Value indicator on hover */}
+
+                                {/* Background Layer: Last Month */}
+                                {showLastMonthOverlay && lm && lm.exists !== false && (
+                                  <rect
+                                    x={x + (colWidth - bgBarW) / 2}
+                                    y={lmBarY}
+                                    width={bgBarW}
+                                    height={lmBarH}
+                                    fill={lmCount > 0 ? 'rgba(99, 102, 241, 0.28)' : 'rgba(226, 232, 240, 0.5)'}
+                                    stroke={lmCount > 0 ? 'rgba(99, 102, 241, 0.45)' : 'none'}
+                                    strokeWidth="1"
+                                    rx="3"
+                                  />
+                                )}
+
+                                {/* Foreground Layer: This Month */}
+                                {d.exists !== false && (
+                                  <rect
+                                    x={x + (colWidth - fgBarW) / 2}
+                                    y={barY}
+                                    width={fgBarW}
+                                    height={barH}
+                                    fill={d.count > 0 ? (isToday ? '#0d9488' : 'url(#emeraldDailyGrad)') : '#e2e8f0'}
+                                    rx="3"
+                                    className="transition-all duration-200 group-hover:brightness-90"
+                                  />
+                                )}
+
+                                {/* Hover Tooltip (Patients + Total B2B, never Profit) */}
                                 <g className="opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
                                   <rect
-                                    x={Math.min(Math.max(10, x - 25), dailyWidth - 90)}
-                                    y={Math.max(2, barY - 34)}
-                                    width="80"
-                                    height="30"
-                                    rx="4"
+                                    x={tooltipX}
+                                    y={tooltipY}
+                                    width={tooltipWidth}
+                                    height={tooltipHeight}
+                                    rx="5"
                                     fill="#0f172a"
                                     className="shadow-lg"
                                   />
                                   <text
-                                    x={Math.min(Math.max(10, x - 25), dailyWidth - 90) + 40}
-                                    y={Math.max(2, barY - 34) + 12}
-                                    className="text-[8px] font-bold fill-white text-center font-mono"
+                                    x={tooltipX + tooltipWidth / 2}
+                                    y={tooltipY + 13}
+                                    className="text-[8.5px] font-bold fill-white text-center font-mono"
                                     textAnchor="middle"
                                   >
-                                    {d.label}: {d.count} orders
+                                    {d.exists !== false ? `${d.label}: ${d.count} patients` : `Day ${d.day}: N/A`}
                                   </text>
                                   <text
-                                    x={Math.min(Math.max(10, x - 25), dailyWidth - 90) + 40}
-                                    y={Math.max(2, barY - 34) + 24}
-                                    className="text-[8px] font-bold fill-emerald-400 text-center font-mono"
+                                    x={tooltipX + tooltipWidth / 2}
+                                    y={tooltipY + 25}
+                                    className="text-[8.5px] font-bold fill-sky-300 text-center font-mono"
                                     textAnchor="middle"
                                   >
-                                    +₹{d.profit.toFixed(0)} Profit
+                                    Total B2B: ₹{d.spend.toFixed(0)}
                                   </text>
+                                  {showLastMonthOverlay && lm && (
+                                    <text
+                                      x={tooltipX + tooltipWidth / 2}
+                                      y={tooltipY + 38}
+                                      className="text-[8px] font-semibold fill-indigo-300 text-center font-mono"
+                                      textAnchor="middle"
+                                    >
+                                      {lm.exists !== false ? `${lm.label}: ${lm.count} pts • ₹${lm.spend.toFixed(0)}` : 'Prev: N/A'}
+                                    </text>
+                                  )}
                                 </g>
 
-                                {/* Date Label */}
+                                {/* Day Number & Month Label */}
                                 <text
                                   x={x + colWidth / 2}
-                                  y={15 + dailyHeight + 10}
-                                  className={`text-[8px] font-bold text-center uppercase tracking-tighter ${isToday ? 'fill-emerald-700 font-black' : 'fill-slate-400'
-                                    }`}
+                                  y={15 + dailyHeight + 11}
+                                  className={`text-[9px] font-bold text-center uppercase tracking-tighter ${
+                                    isToday ? 'fill-emerald-700 font-black' : d.exists === false ? 'fill-slate-300' : 'fill-slate-500'
+                                  }`}
                                   textAnchor="middle"
                                 >
-                                  {d.label.split(' ')[0]}
+                                  {d.day}
                                 </text>
                                 <text
                                   x={x + colWidth / 2}
-                                  y={15 + dailyHeight + 20}
-                                  className={`text-[7px] font-semibold text-center uppercase ${isToday ? 'fill-emerald-600 font-black' : 'fill-slate-400'
-                                    }`}
+                                  y={15 + dailyHeight + 22}
+                                  className={`text-[7px] font-semibold text-center uppercase ${
+                                    isToday ? 'fill-emerald-600 font-black' : 'fill-slate-400'
+                                  }`}
                                   textAnchor="middle"
                                 >
                                   {d.label.split(' ')[1]}
@@ -590,6 +576,110 @@ const ClientAnalysis: React.FC = () => {
                 </div>
               </div>
             </div>
+
+            {/* Spends & Volume Trend (Moved from Performance Overview to Advanced Tab) */}
+            <fieldset className="border-2 border-gray-300 p-4 md:p-6 rounded-2xl bg-white shadow-sm flex flex-col justify-between min-w-0">
+              <legend className="px-3 flex items-center gap-2">
+                <div className="w-7 h-7 rounded bg-indigo-600 flex items-center justify-center text-white shadow-sm">
+                  <i className="fa-solid fa-chart-column text-xs"></i>
+                </div>
+                <span className="text-base font-bold text-gray-800 uppercase tracking-tight">Spends &amp; Volume Trend</span>
+              </legend>
+
+              <p className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block mb-2 px-1">
+                Monthly Total B2B spend and patient volume trend
+              </p>
+
+              {chartTrend.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-16 text-slate-400 italic text-xs font-bold uppercase tracking-wider">
+                  No volume trend details available.
+                </div>
+              ) : (
+                <div className="w-full mt-6 overflow-x-auto">
+                  <svg
+                    viewBox={`0 0 ${chartWidth} ${chartHeight + 40}`}
+                    className="w-full min-w-[400px] h-auto overflow-visible select-none"
+                  >
+                    {/* Grid Lines */}
+                    {[0, 0.25, 0.5, 0.75, 1].map((ratio, idx) => {
+                      const y = 10 + chartHeight * (1 - ratio);
+                      return (
+                        <g key={idx}>
+                          <line
+                            x1="40"
+                            y1={y}
+                            x2={chartWidth - 10}
+                            y2={y}
+                            stroke="#e2e8f0"
+                            strokeWidth="1"
+                            strokeDasharray="4 4"
+                          />
+                          <text x="32" y={y + 3} className="text-[9px] font-bold text-slate-400 text-right font-mono" textAnchor="end">
+                            ₹{Math.round(maxSpend * ratio)}
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Render Bars */}
+                    {chartTrend.map((t, idx) => {
+                      const colWidth = (chartWidth - 50) / chartTrend.length;
+                      const x = 50 + idx * colWidth;
+                      const barWidth = colWidth * 0.45;
+                      const barHeight = (t.spend / maxSpend) * chartHeight;
+                      const barY = 10 + chartHeight - barHeight;
+
+                      return (
+                        <g key={idx} className="group cursor-pointer">
+                          <rect
+                            x={x}
+                            y={barY}
+                            width={barWidth}
+                            height={barHeight}
+                            fill="url(#indigoGrad)"
+                            rx="4"
+                            className="transition-all duration-200 hover:brightness-95 hover:shadow"
+                          />
+                          <text
+                            x={x + barWidth / 2}
+                            y={barY - 5}
+                            className="text-[9px] font-black text-indigo-700 opacity-0 group-hover:opacity-100 transition-opacity text-center font-mono"
+                            textAnchor="middle"
+                          >
+                            Total B2B: ₹{t.spend} ({t.count} patients)
+                          </text>
+                          {/* X-axis labels */}
+                          <text
+                            x={x + barWidth / 2}
+                            y={15 + chartHeight + 10}
+                            className="text-[10px] font-bold text-slate-500 text-center uppercase tracking-wide"
+                            textAnchor="middle"
+                          >
+                            {formatMonthName(t.month)}
+                          </text>
+                          <text
+                            x={x + barWidth / 2}
+                            y={15 + chartHeight + 24}
+                            className="text-[9px] font-black bg-indigo-100 text-indigo-700 px-1 rounded-full text-center font-mono"
+                            textAnchor="middle"
+                          >
+                            {t.count} Patients
+                          </text>
+                        </g>
+                      );
+                    })}
+
+                    {/* Gradients */}
+                    <defs>
+                      <linearGradient id="indigoGrad" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stopColor="#4f46e5" />
+                        <stop offset="100%" stopColor="#818cf8" stopOpacity="0.4" />
+                      </linearGradient>
+                    </defs>
+                  </svg>
+                </div>
+              )}
+            </fieldset>
 
             {/* Timeframe selector and growth analysis widget */}
             <fieldset className="border-2 border-indigo-100 p-5 rounded-2xl bg-indigo-50/20 shadow-sm relative min-w-0">
@@ -718,7 +808,7 @@ const ClientAnalysis: React.FC = () => {
                             </td>
                             <td className="py-3.5 px-4 text-center">
                               <span className="px-2.5 py-0.5 bg-slate-100 text-slate-600 rounded-full font-black text-[10px] font-mono">
-                                {t.count} Invoices
+                                {t.count} Patients
                               </span>
                             </td>
                             <td className="py-3.5 px-4 text-right font-bold text-slate-800 font-mono text-xs">

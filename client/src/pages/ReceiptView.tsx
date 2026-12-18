@@ -343,8 +343,11 @@ const ReceiptView: React.FC = () => {
 
                 {/* Footer */}
                 <footer className="flex flex-col sm:flex-row justify-between items-start sm:items-end mt-6 pt-3 border-t text-xs gap-4 text-slate-500">
-                    <div className="w-full sm:w-3/5">
-                        <strong>Notes:</strong> {receipt.notes || 'This is the Finalized Receipt. Keep it for your records.'}
+                    <div className="w-full sm:w-3/5 space-y-1">
+                        {receipt.patient_notes && (
+                            <div><strong>Patient Notes:</strong> {receipt.patient_notes}</div>
+                        )}
+                        <div><strong>Notes:</strong> {receipt.notes || 'This is the Finalized Receipt. Keep it for your records.'}</div>
                     </div>
                     <div className="pt-4 border-t border-dotted border-gray-400 min-w-[150px] text-center uppercase tracking-wider font-bold text-slate-400">SIGNATURE / STAMP</div>
                 </footer>

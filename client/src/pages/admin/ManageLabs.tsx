@@ -1920,7 +1920,7 @@ const ManageLabs: React.FC = () => {
 
                                                     {/* Assign / Spin Up Controls */}
                                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 pt-4 border-t border-gray-200">
-                                                        {/* Block 1: Assign existing database */}
+                                                        {/* Block 1: Assign existing unassigned database */}
                                                         <fieldset className="border-2 border-gray-300 p-4 md:p-6 rounded-xl bg-white shadow-sm space-y-4">
                                                             <legend className="px-3 flex items-center gap-2">
                                                                 <div className="w-7 h-7 rounded bg-indigo-600 flex items-center justify-center text-white shadow-sm shrink-0">
@@ -1934,12 +1934,18 @@ const ManageLabs: React.FC = () => {
                                                                         options={[
                                                                             { value: '', label: '-- Choose Database --' },
                                                                             ...allLists
-                                                                                .filter(l => !lab.assigned_list_ids?.includes(l.id) && !isMotherRatelistName(l.name))
+                                                                                .filter(l => {
+                                                                                    if (lab.assigned_list_ids?.includes(l.id)) return false;
+                                                                                    if (isMotherRatelistName(l.name)) return false;
+                                                                                    if (/^\[DELETED\]/i.test(l.name)) return false;
+                                                                                    const ownedByOtherLab = labs.some(other => other.id !== lab.id && other.assigned_list_ids?.includes(l.id));
+                                                                                    return !ownedByOtherLab;
+                                                                                })
                                                                                 .map(l => ({ value: l.id.toString(), label: `${l.name} (#${l.id})` }))
                                                                         ]}
                                                                         value={quickAssignListId[lab.id] || ''}
                                                                         onChange={val => setQuickAssignListId(prev => ({ ...prev, [lab.id]: val }))}
-                                                                        placeholder="Search database..."
+                                                                        placeholder="Search unassigned database..."
                                                                     />
                                                                 </div>
                                                                 <button onClick={() => handleQuickAssignList(lab.id)} className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold rounded-lg text-xs shadow-sm transition-all h-[38px] shrink-0">
@@ -1999,9 +2005,14 @@ const ManageLabs: React.FC = () => {
                             <div className="space-y-1 flex-grow overflow-y-auto max-h-[300px] custom-scrollbar-minimal pr-2 border border-gray-150 p-2 rounded-lg my-2">
                                 {allLists
                                     .filter(list => {
+                                        if (/^\[DELETED\]/i.test(list.name)) return false;
                                         const isListClone = /\(.*?\bfrom\b.*?\)/i.test(list.name) || /\([+-]?\d+(?:\.\d+)?%\s*(?:Markup|Discount|PROFIT)/i.test(list.name);
                                         const isMotherForLab = !isListClone && (list.name === `${syncingLab.name} Mother Ratelist` || (list.name.endsWith(' Mother Ratelist') && list.name.startsWith(syncingLab.name)));
                                         if (isMotherRatelistName(list.name) && !isMotherForLab) {
+                                            return false;
+                                        }
+                                        const ownedByOtherLab = labs.some(other => other.id !== syncingLab.id && other.assigned_list_ids?.includes(list.id));
+                                        if (ownedByOtherLab && !assignedLists.has(list.id)) {
                                             return false;
                                         }
                                         return true;

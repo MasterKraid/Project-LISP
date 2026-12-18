@@ -316,6 +316,16 @@ describe('Receipt Lifecycle', () => {
             const updatedReceipt = db.prepare('SELECT * FROM receipts WHERE id = ?').get(createResult.receiptId) as any;
             expect(updatedReceipt.acting_as_client_id).toBe(ids.multiLabClientId); // Should be preserved/updated!
         });
+
+        test('persists patient_notes separately from administrative notes', () => {
+            const res = db.prepare(`
+                INSERT INTO receipts (customer_id, branch_id, created_at, total_mrp, amount_final, amount_received, amount_due, payment_method, notes, patient_notes, num_tests, created_by_user_id)
+                VALUES (?, ?, '18/12/2026 | 03:00:00 | UTC+5:30', 395, 395, 395, 0, 'Cash', 'Admin internal note', 'Fasting 12h, diabetic history', 1, 1)
+            `).run(ids.customerId, ids.branchId);
+            const saved = db.prepare('SELECT notes, patient_notes FROM receipts WHERE id = ?').get(res.lastInsertRowid) as any;
+            expect(saved.notes).toBe('Admin internal note');
+            expect(saved.patient_notes).toBe('Fasting 12h, diabetic history');
+        });
     });
 });
 

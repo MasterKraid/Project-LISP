@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import { db } from '../database';
 import { User, Branch } from '../types';
-import { isAuthenticated } from './shared';
+import { isAuthenticated, syncUserCodeLocks } from './shared';
 
 const router = Router();
 
@@ -16,7 +16,9 @@ router.post('/auth/login', (req, res) => {
 
             // 1. Check if they already have a migrated hash matching the client-side hash
             if (password_hash && bcrypt.compareSync(password_hash, userRow.password_hash)) {
-                const { password_hash: _, ...user } = userRow;
+                if (userRow.role === 'CLIENT') syncUserCodeLocks(db, userRow.id);
+                const freshRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userRow.id) as User & { password_hash: string };
+                const { password_hash: _, ...user } = freshRow || userRow;
                 const branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(user.branchId) as Branch;
                 const assigned_list_ids = db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(user.id).map((row: any) => row.package_list_id);
                 const userSessionData = { ...user, assigned_list_ids };
@@ -33,7 +35,9 @@ router.post('/auth/login', (req, res) => {
                 db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(newPasswordHashed, userRow.id);
                 console.log(`Transparently migrated password hash for user "${username}" to the client-side SHA-256 schema on successful login.`);
 
-                const { password_hash: _, ...user } = userRow;
+                if (userRow.role === 'CLIENT') syncUserCodeLocks(db, userRow.id);
+                const freshRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userRow.id) as User & { password_hash: string };
+                const { password_hash: _, ...user } = freshRow || userRow;
                 const branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(user.branchId) as Branch;
                 const assigned_list_ids = db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(user.id).map((row: any) => row.package_list_id);
                 const userSessionData = { ...user, assigned_list_ids };
@@ -65,6 +69,9 @@ router.post('/auth/logout', (req, res) => {
 router.get('/auth/me', isAuthenticated, (req, res) => {
     const sessionUser = (req.session as any).user as User;
     try {
+        if (sessionUser.role === 'CLIENT') {
+            syncUserCodeLocks(db, sessionUser.id);
+        }
         const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(sessionUser.id) as User & { password_hash: string };
         if (userRow) {
             const { password_hash, ...user } = userRow;

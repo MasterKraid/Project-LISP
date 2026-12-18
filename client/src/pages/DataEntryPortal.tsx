@@ -12,6 +12,7 @@ interface DataEntryReceipt {
   created_at: string;
   referred_by?: string;
   notes?: string;
+  patient_notes?: string;
   num_tests: number;
   total_mrp?: number;
   created_by_user_id: number;
@@ -402,6 +403,10 @@ const DataEntryPortal: React.FC = () => {
         list.push({ key: `test-${idx}`, label: item.package_name });
       }
     });
+
+    if (isFieldValid(selectedReceipt.patient_notes)) {
+      list.push({ key: 'patient_notes', label: 'Patient Notes' });
+    }
 
     return list;
   }, [selectedReceipt]);
@@ -972,6 +977,17 @@ const DataEntryPortal: React.FC = () => {
                   )}
                 </div>
               </div>
+
+              {selectedReceipt.patient_notes && (
+                <div>
+                  <CopyableField
+                    label="Patient Notes (Clinical History)"
+                    value={selectedReceipt.patient_notes}
+                    isCopied={currentCopied.has('patient_notes')}
+                    onCopy={() => handleFieldCopied('patient_notes')}
+                  />
+                </div>
+              )}
 
               {selectedReceipt.notes && (
                 <div>

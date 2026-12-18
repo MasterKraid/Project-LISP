@@ -43,6 +43,10 @@ export interface User {
     wallet_balance: number;
     allow_negative_balance: boolean;
     negative_balance_allowed_until?: string;
+    creation_blocked?: boolean | number;
+    creation_unblocked_until?: string | null;
+    report_blocked?: boolean | number;
+    report_unblocked_until?: string | null;
     assigned_list_ids?: number[];
     master_data_entry?: boolean;
 }
@@ -126,6 +130,7 @@ export interface Receipt {
     payment_method: string;
     referred_by?: string;
     notes?: string;
+    patient_notes?: string;
     num_tests: number;
     logo_path?: string;
     created_by_user_id: number;
