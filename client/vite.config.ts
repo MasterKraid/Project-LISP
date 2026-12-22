@@ -7,8 +7,16 @@ import path from 'path'
 export default defineConfig({
   plugins: [
     react(),
+    {
+      name: 'app-build-id',
+      apply: 'build',
+      transformIndexHtml: () => [
+        { tag: 'meta', attrs: { name: 'app-build', content: String(Date.now()) } }
+      ]
+    },
     VitePWA({
       registerType: 'autoUpdate',
+      injectRegister: false,
       devOptions: {
         enabled: true
       },
@@ -56,6 +64,8 @@ export default defineConfig({
         ]
       },
       workbox: {
+        skipWaiting: true,
+        clientsClaim: true,
         navigateFallbackDenylist: [/^\/api/, /^\/lab_reports/],
         importScripts: ['sw-notifications.js']
       }

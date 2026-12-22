@@ -22,7 +22,6 @@ import TransactionHistoryPage from './pages/TransactionHistoryPage';
 import ManageReports from './pages/admin/ManageReports';
 import ReceiptReport from './pages/admin/ReceiptReport';
 import ClientRatelist from './pages/ClientRatelist';
-import ReloadPrompt from './components/ReloadPrompt';
 import DataEntryPortal from './pages/DataEntryPortal';
 import ClientAnalysis from './pages/ClientAnalysis';
 import { requestNotificationPermission, sendLocalNotification } from './utils/notifications';
@@ -134,7 +133,6 @@ const App: React.FC = () => {
     <AuthProvider>
       <HashRouter>
         <AppRoutes />
-        <ReloadPrompt />
       </HashRouter>
     </AuthProvider>
   );

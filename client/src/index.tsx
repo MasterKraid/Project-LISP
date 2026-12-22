@@ -3,16 +3,7 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import './index.css';
 
-// Force page reload when service worker updates and claims control
-if ('serviceWorker' in navigator) {
-  let refreshing = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!refreshing) {
-      refreshing = true;
-      window.location.reload();
-    }
-  });
-}
+import ReloadPrompt from './components/ReloadPrompt';
 
 const rootElement = document.getElementById('root');
 if (!rootElement) {
@@ -22,6 +13,7 @@ if (!rootElement) {
 const root = ReactDOM.createRoot(rootElement);
 root.render(
   <React.StrictMode>
+    <ReloadPrompt />
     <App />
   </React.StrictMode>
 );

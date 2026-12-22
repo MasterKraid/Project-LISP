@@ -1,91 +1,105 @@
-import { useEffect, useRef } from 'react';
-import { useRegisterSW } from 'virtual:pwa-register/react';
+import { useEffect, useState } from 'react';
 
-function ReloadPrompt() {
-  const registrationRef = useRef<ServiceWorkerRegistration | null>(null);
+const buildSelector = 'meta[name="app-build"]';
 
-  const {
-    offlineReady: [offlineReady, setOfflineReady],
-    needRefresh: [needRefresh, setNeedRefresh],
-    updateServiceWorker,
-  } = useRegisterSW({
-    onRegistered(r) {
-      console.log('Service Worker registered:', r);
-      if (r) {
-        registrationRef.current = r;
-        // Trigger initial check on load/refresh
-        r.update().catch(console.error);
-      }
-    },
-    onRegisterError(error) {
-      console.log('Service Worker registration error:', error);
-    },
-  });
+async function readBuild(url: string, signal: AbortSignal) {
+  const response = await fetch(url, { cache: 'no-store', signal });
+  if (!response.ok) return null;
+  const html = new DOMParser().parseFromString(await response.text(), 'text/html');
+  return html.querySelector(buildSelector)?.getAttribute('content');
+}
+
+export default function ReloadPrompt() {
+  const [pending, setPending] = useState(false);
 
   useEffect(() => {
-    if (needRefresh) {
-      console.log('Auto-reloading for PWA update immediately...');
-      updateServiceWorker(true);
-      const timer = setTimeout(() => {
-        window.location.reload();
-      }, 500);
+    const current = document.querySelector(buildSelector)?.getAttribute('content');
+    if (!import.meta.env.PROD || !current) return;
 
-      return () => clearTimeout(timer);
-    }
-  }, [needRefresh, updateServiceWorker]);
+    const workers = navigator.serviceWorker;
+    let edited = false;
+    let checking = false;
+    let ready = false;
+    let request: AbortController | undefined;
 
-  useEffect(() => {
-    const handleReopen = () => {
-      if (document.visibilityState === 'visible' && registrationRef.current) {
-        console.log('App reopened/focused, checking for service worker updates...');
-        registrationRef.current.update().catch(console.error);
+    const markEdited = () => { edited = true; };
+    const applyUpdate = () => {
+      if (!ready || document.hidden) return;
+      if (edited) setPending(true);
+      else window.location.reload();
+    };
+    const onNavigate = () => {
+      edited = false;
+      applyUpdate();
+    };
+
+    const check = async () => {
+      if (ready) return applyUpdate();
+      if (checking || document.hidden || !navigator.onLine) return;
+      checking = true;
+      request = new AbortController();
+      const { signal } = request;
+      const timeout = window.setTimeout(() => request?.abort(), 15000);
+      try {
+        // A unique query bypasses the precached app shell, even after Android resumes.
+        const latest = await readBuild('/index.html?build=' + Date.now(), signal);
+        if (!latest || signal.aborted) return;
+        if (workers) {
+          const registration = await workers.getRegistration('/');
+          if (signal.aborted) return;
+          if (latest === current) {
+            if (!registration) await workers.register('/sw.js', { updateViaCache: 'none' });
+            return;
+          }
+          // Only reload once the controlling worker serves the newly deployed shell.
+          if (workers.controller && await readBuild('/index.html', signal) !== latest) {
+            if (signal.aborted || registration?.installing) return;
+            const url = new URL('/sw.js', location.origin);
+            url.searchParams.set('build', latest);
+            if (registration?.active?.scriptURL === url.href) await registration.update();
+            else await workers.register(url.href, { updateViaCache: 'none' });
+            return;
+          }
+        }
+        if (!signal.aborted && latest !== current) {
+          ready = true;
+          applyUpdate();
+        }
+      } catch {
+        // Keep the current offline app usable and retry on reconnect or the next check.
+      } finally {
+        window.clearTimeout(timeout);
+        checking = false;
       }
     };
 
-    // Poll for updates every 5 seconds
-    const pollInterval = setInterval(() => {
-      if (registrationRef.current) {
-        registrationRef.current.update().catch(console.error);
-      }
-    }, 5000);
-
-    document.addEventListener('visibilitychange', handleReopen);
-    window.addEventListener('focus', handleReopen);
-
+    const interval = window.setInterval(check, 30000);
+    document.addEventListener('input', markEdited, true);
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('hashchange', onNavigate);
+    window.addEventListener('pageshow', check);
+    window.addEventListener('online', check);
+    workers?.addEventListener('controllerchange', check);
+    void check();
     return () => {
-      clearInterval(pollInterval);
-      document.removeEventListener('visibilitychange', handleReopen);
-      window.removeEventListener('focus', handleReopen);
+      request?.abort();
+      window.clearInterval(interval);
+      document.removeEventListener('input', markEdited, true);
+      document.removeEventListener('visibilitychange', check);
+      window.removeEventListener('hashchange', onNavigate);
+      window.removeEventListener('pageshow', check);
+      window.removeEventListener('online', check);
+      workers?.removeEventListener('controllerchange', check);
     };
   }, []);
 
-  const close = () => {
-    setOfflineReady(false);
-    setNeedRefresh(false);
-  };
-
-  if (offlineReady || needRefresh) {
-    return (
-      <div className="fixed right-0 bottom-0 m-4 p-4 border rounded-lg shadow-lg bg-white z-50 animate-fade-in-up">
-        <div className="flex items-start gap-4">
-          <div className="flex-grow">
-            {needRefresh ? (
-              <span className="text-sm text-gray-800">New content available, reloading...</span>
-            ) : (
-              <span className="text-sm text-gray-800">App is ready to work offline!</span>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <button className="px-3 py-1 bg-gray-200 hover:bg-gray-300 rounded text-sm transition-colors" onClick={() => close()}>
-              Close
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return null;
+  if (!pending) return null;
+  return (
+    <div role="status" className="fixed bottom-3 inset-x-3 z-[120] mx-auto max-w-md rounded-xl bg-slate-900 text-white shadow-xl p-3 flex items-center gap-3 text-sm">
+      <span>Update ready. Save your work before reloading.</span>
+      <button type="button" className="rounded-lg bg-white text-slate-900 font-bold px-4 py-3" onClick={() => window.location.reload()}>
+        Reload
+      </button>
+    </div>
+  );
 }
-
-export default ReloadPrompt;

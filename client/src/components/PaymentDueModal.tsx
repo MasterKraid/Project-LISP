@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import React, { useState, useEffect } from 'react';
 import { User, AdminSettings } from '../types';
 import { apiService } from '../services/api';
@@ -46,6 +47,13 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
             }).catch(console.error);
         }
     }, [isOpen, propSettings]);
+
+    useEffect(() => {
+        if (!isOpen || !client) return;
+        const previous = document.body.style.overflow;
+        document.body.style.overflow = 'hidden';
+        return () => { document.body.style.overflow = previous; };
+    }, [isOpen, client?.id]);
 
     if (!isOpen || !client) return null;
 
@@ -133,11 +141,11 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
         }
     };
 
-    return (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex justify-center items-center z-50 p-4">
-            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md border border-gray-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
+    return createPortal(
+        <div className="fixed inset-0 h-[100dvh] bg-black/60 backdrop-blur-sm flex justify-center items-center z-[110] p-2 sm:p-4 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+            <div role="dialog" aria-modal="true" aria-label="Payment Settlement QR" className="flex flex-col max-h-full min-w-0 bg-white rounded-2xl shadow-2xl w-full max-w-md border border-gray-200 overflow-hidden animate-in fade-in zoom-in-95 duration-150">
                 {/* Modal Header */}
-                <div className="p-5 border-b border-gray-100 bg-slate-900 text-white flex justify-between items-center">
+                <div className="shrink-0 px-4 py-2 sm:p-4 border-b border-gray-100 bg-slate-900 text-white flex justify-between items-center">
                     <div className="flex items-center gap-3">
                         <div className="w-9 h-9 rounded-xl bg-slate-800 text-slate-300 flex items-center justify-center text-sm border border-slate-700">
                             <i className="fa-solid fa-qrcode"></i>
@@ -146,22 +154,22 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                             <h3 className="font-bold text-base tracking-tight">Payment Settlement QR</h3>
                         </div>
                     </div>
-                    <button onClick={onClose} className="text-gray-400 hover:text-white transition-colors p-1 rounded-lg">
+                    <button type="button" aria-label="Close" onClick={onClose} className="text-gray-400 hover:text-white transition-colors w-11 h-11 shrink-0 rounded-lg">
                         <i className="fa-solid fa-xmark text-lg"></i>
                     </button>
                 </div>
 
                 {/* Body Content */}
-                <div className="p-6 text-center space-y-5">
+                <div className="min-h-0 overflow-y-auto overscroll-contain p-3 sm:p-5 text-center space-y-3 [overflow-wrap:anywhere]">
                     {/* Client & Amount summary */}
-                    <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-left">
+                    <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-left">
                         <div className="flex justify-between items-center mb-1">
                             <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Client Name</span>
                             <span className="text-xs font-mono text-slate-500">UID: #{client.id.toString().padStart(4, '0')}</span>
                         </div>
                         <div className="font-bold text-slate-800 text-base mb-3">{clientName}</div>
 
-                        <div className="flex justify-between items-end pt-2 border-t border-slate-200/80">
+                        <div className="flex flex-wrap justify-between items-end pt-2 border-t border-slate-200/80">
                             <div>
                                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">
                                     {dueAmount > 0 ? 'Total Payable (Due + Extra)' : 'Wallet Recharge Amount'}
@@ -183,7 +191,7 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                         <div className="pt-2 mt-2 border-t border-slate-200/60 space-y-2">
                             {dueAmount > 0 ? (
                                 <>
-                                    <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
                                         <label htmlFor="customUpiExtra" className="text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
                                             Add Extra Top-Up (₹):
                                         </label>
@@ -234,7 +242,7 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                                 </>
                             ) : (
                                 <>
-                                    <div className="flex items-center justify-between gap-2">
+                                    <div className="flex items-center justify-between gap-2 flex-wrap">
                                         <label htmlFor="customUpiAmount" className="text-[10px] font-bold text-slate-500 uppercase tracking-wider whitespace-nowrap">
                                             Customise Amount (₹):
                                         </label>
@@ -298,7 +306,7 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                     {/* QR Code Container */}
                     <div className="flex flex-col items-center justify-center p-3 bg-white rounded-2xl border-2 border-dashed border-slate-200 shadow-inner">
                         {isOverQrLimit ? (
-                            <div className="w-56 h-56 flex flex-col items-center justify-center text-rose-600 text-xs px-4">
+                            <div className="w-full max-w-[min(14rem,45dvh)] aspect-square flex flex-col items-center justify-center text-rose-600 text-xs px-4">
                                 <i className="fa-solid fa-ban text-4xl mb-2 text-rose-400"></i>
                                 <span className="font-bold">QR payment limit is ₹2,000. Please reduce extra amount or contact admin.</span>
                             </div>
@@ -306,10 +314,10 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                             <img
                                 src={qrUrl}
                                 alt="UPI QR Code"
-                                className="w-56 h-56 rounded-lg object-contain"
+                                className="w-full max-w-[min(14rem,45dvh)] aspect-square rounded-lg object-contain"
                             />
                         ) : (
-                            <div className="w-56 h-56 flex flex-col items-center justify-center text-slate-400 text-xs">
+                            <div className="w-full max-w-[min(14rem,45dvh)] aspect-square flex flex-col items-center justify-center text-slate-400 text-xs">
                                 <i className="fa-solid fa-qrcode text-4xl mb-2 text-slate-300"></i>
                                 <span>UPI ID not configured</span>
                             </div>
@@ -333,29 +341,30 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
                             <span>{copied ? 'Copied!' : 'Copy'}</span>
                         </button>
                     </div>
+                </div>
 
-                    {/* Share QR Code & Close Actions */}
-                    <div className="flex flex-col sm:flex-row gap-2 pt-2">
-                        <button
-                            type="button"
-                            onClick={handleShareImage}
-                            disabled={!qrUrl || isSharing || isOverQrLimit}
-                            className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
-                        >
-                            <i className={`fa-solid ${isSharing ? 'fa-spinner fa-spin' : 'fa-share-nodes'}`}></i>
-                            <span>{isSharing ? 'Preparing...' : 'Pay via QR code'}</span>
-                        </button>
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="py-2.5 px-5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-all cursor-pointer"
-                        >
-                            Done
-                        </button>
-                    </div>
+                {/* Share QR Code & Close Actions */}
+                <div className="flex shrink-0 gap-2 p-3 border-t border-slate-100 [&>button]:min-h-11">
+                    <button
+                        type="button"
+                        onClick={handleShareImage}
+                        disabled={!qrUrl || isSharing || isOverQrLimit}
+                        className="flex-1 py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white rounded-xl font-bold text-xs flex items-center justify-center gap-2 shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                        <i className={`fa-solid ${isSharing ? 'fa-spinner fa-spin' : 'fa-share-nodes'}`}></i>
+                        <span>{isSharing ? 'Preparing...' : 'Pay via QR code'}</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="py-2.5 px-5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-all cursor-pointer"
+                    >
+                        Done
+                    </button>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 };
 
