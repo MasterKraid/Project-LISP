@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom';
 import PageHeader from '../../components/PageHeader';
 import ChoiceModal from '../../components/ChoiceModal';
 import { apiService } from '../../services/api';
-import { DirectoryEntry, LabReport, Document, FormattedCustomer } from '../../types';
+import { DirectoryEntry, LabReport, Document, FormattedCustomer, Receipt } from '../../types';
 import { useAuth } from '../../context/AuthContext';
 
 const CACHE_TTL_MS = 2 * 60 * 1000;
@@ -36,6 +36,26 @@ const getPresetRange = (preset: 'today' | '7d' | 'month' | 'all'): { from: strin
         return { from: toISODateLocal(start), to: today };
     }
     return { from: '', to: '' };
+};
+
+const formatClientDateTime = (raw?: string): string => {
+    if (!raw) return 'N/A';
+    const pipeParts = raw.split(' | ').map(s => s.trim()).filter(Boolean);
+    let datePart = pipeParts[0] || '';
+    let timePart = pipeParts[1] && !pipeParts[1].startsWith('UTC') ? pipeParts[1] : '';
+    if (!timePart && datePart.includes(' ')) {
+        const spaceParts = datePart.split(' ').filter(Boolean);
+        datePart = spaceParts[0] || '';
+        timePart = spaceParts[1] || '';
+    }
+    if (!timePart) return datePart || raw;
+    const tMatch = timePart.match(/^(\d{1,2}):(\d{2})/);
+    if (!tMatch) return `${datePart} • ${timePart}`;
+    let h = parseInt(tMatch[1], 10);
+    const m = tMatch[2];
+    const ampm = h >= 12 ? 'PM' : 'AM';
+    h = h % 12 || 12;
+    return `${datePart} • ${String(h).padStart(2, '0')}:${m} ${ampm}`;
 };
 
 const ViewDirectory: React.FC = () => {
@@ -73,6 +93,9 @@ const ViewDirectory: React.FC = () => {
     const [selectedEntry, setSelectedEntry] = useState<DirectoryEntry | null>(null);
     const [modalReports, setModalReports] = useState<LabReport[]>([]);
     const [isOpenModal, setIsOpenModal] = useState(false);
+    const [isBillingDropdownOpen, setIsBillingDropdownOpen] = useState(false);
+    const [receiptDetailsCache, setReceiptDetailsCache] = useState<Record<number, { receipt: Receipt; items: any[] }>>({});
+    const [isLoadingDetails, setIsLoadingDetails] = useState(false);
     const [uploadingCategory, setUploadingCategory] = useState<string | null>(null);
     const [uploadSuccessMsg, setUploadSuccessMsg] = useState<string | null>(null);
     const [uploadErrorMsg, setUploadErrorMsg] = useState<string | null>(null);
@@ -209,12 +232,13 @@ const ViewDirectory: React.FC = () => {
                 row_key: `cust-${c.id}`,
                 receipt_id: latestRcpt?.id || null,
                 display_doc_id: latestRcpt?.display_doc_id || null,
-                display_date: latestRep ? (latestRep.uploaded_at || '').split(' | ')[0] : c.display_created_at,
+                display_date: formatClientDateTime(latestRep ? latestRep.uploaded_at : (latestRcpt?.display_date || c.display_created_at)),
                 receipt_amount_final: latestRcpt?.amount_final ?? null,
                 display_amount: latestRcpt?.display_amount || null,
                 total_mrp: latestRcpt?.total_mrp ?? null,
                 b2b_cost: latestRcpt?.b2b_cost ?? null,
                 num_tests: latestRcpt?.num_tests || 0,
+                referred_by: latestRcpt?.referred_by,
                 lab_name: latestRcpt?.lab_name || 'N/A',
                 customer_id: c.id,
                 display_customer_id: c.display_id,
@@ -240,7 +264,7 @@ const ViewDirectory: React.FC = () => {
                     row_key: `cust-${rep.customer_id}`,
                     receipt_id: latestRcpt?.id || null,
                     display_doc_id: latestRcpt?.display_doc_id || null,
-                    display_date: (rep.uploaded_at || '').split(' | ')[0],
+                    display_date: formatClientDateTime(rep.uploaded_at || latestRcpt?.display_date),
                     receipt_amount_final: latestRcpt?.amount_final ?? null,
                     display_amount: latestRcpt?.display_amount || null,
                     total_mrp: latestRcpt?.total_mrp ?? null,
@@ -379,6 +403,7 @@ const ViewDirectory: React.FC = () => {
         setModalReports(entry.reports || []);
         setUploadSuccessMsg(null);
         setUploadErrorMsg(null);
+        setIsBillingDropdownOpen(false);
         setIsOpenModal(true);
     };
 
@@ -410,6 +435,7 @@ const ViewDirectory: React.FC = () => {
                 total_mrp: r.total_mrp ?? null,
                 b2b_cost: r.b2b_cost ?? null,
                 num_tests: r.num_tests || 0,
+                referred_by: r.referred_by,
                 lab_name: r.lab_name || 'N/A',
                 customer_id: selectedEntry.customer_id,
                 display_customer_id: selectedEntry.display_customer_id,
@@ -423,6 +449,55 @@ const ViewDirectory: React.FC = () => {
         }
         return entries.filter(e => e.customer_id === selectedEntry.customer_id && e.receipt_id !== null);
     }, [entries, selectedEntry, isClient, clientReceiptsByCustomerId]);
+
+    const modalBillingTotals = useMemo(() => {
+        let totalTests = 0;
+        let totalMrp = 0;
+        let totalB2b = 0;
+        for (const rcpt of selectedCustomerEntries) {
+            const detail = rcpt.receipt_id ? receiptDetailsCache[rcpt.receipt_id] : undefined;
+            if (detail) {
+                totalTests += detail.items?.length ?? (rcpt.num_tests || 0);
+                totalMrp += Number(detail.receipt?.total_mrp ?? rcpt.total_mrp ?? 0);
+                totalB2b += Number(detail.receipt?.b2b_cost ?? rcpt.b2b_cost ?? rcpt.receipt_amount_final ?? 0);
+            } else {
+                totalTests += rcpt.num_tests || 0;
+                totalMrp += Number(rcpt.total_mrp ?? 0);
+                totalB2b += Number(rcpt.b2b_cost ?? rcpt.receipt_amount_final ?? 0);
+            }
+        }
+        return { totalTests, totalMrp, totalB2b };
+    }, [selectedCustomerEntries, receiptDetailsCache]);
+
+    const handleToggleBillingDropdown = async () => {
+        const nextOpen = !isBillingDropdownOpen;
+        setIsBillingDropdownOpen(nextOpen);
+        if (!nextOpen) return;
+
+        const missingIds = selectedCustomerEntries
+            .map(r => r.receipt_id)
+            .filter((id): id is number => Boolean(id) && !receiptDetailsCache[id!]);
+
+        if (missingIds.length === 0) return;
+        setIsLoadingDetails(true);
+        try {
+            const results = await Promise.all(
+                missingIds.map(async id => {
+                    const res = await apiService.getReceiptById(id);
+                    return [id, { receipt: res.receipt, items: res.items || [] }] as const;
+                })
+            );
+            setReceiptDetailsCache(prev => {
+                const updated = { ...prev };
+                results.forEach(([id, data]) => { updated[id] = data; });
+                return updated;
+            });
+        } catch (err) {
+            console.error('Failed to load order breakdown:', err);
+        } finally {
+            setIsLoadingDetails(false);
+        }
+    };
 
     const handleTriggerCategoryUpload = (category: string) => {
         targetUploadCatRef.current = category;
@@ -629,18 +704,17 @@ const ViewDirectory: React.FC = () => {
                                 <thead className="bg-gray-50">
                                     <tr>
                                         <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Patient Details</th>
-                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Reports</th>
-                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Receipt Ref</th>
-                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Date</th>
-                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Status</th>
-                                        <th className="py-3 px-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Open</th>
+                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Date/Time</th>
+                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Receipt Ref ID</th>
+                                        <th className="py-3 px-4 text-left text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Lab Name</th>
+                                        <th className="py-3 px-4 text-right text-[10px] font-bold text-gray-500 uppercase tracking-widest border-b border-gray-300">Reports</th>
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-gray-100 text-sm">
                                     {isLoading ? (
-                                        <tr><td colSpan={6} className="text-center py-12 text-gray-400 italic text-sm">Synchronizing your reports...</td></tr>
+                                        <tr><td colSpan={5} className="text-center py-12 text-gray-400 italic text-sm">Synchronizing your reports...</td></tr>
                                     ) : filteredClientCustomerRows.length === 0 ? (
-                                        <tr><td colSpan={6} className="text-center py-12 text-gray-400 italic text-sm">No patients / reports found.</td></tr>
+                                        <tr><td colSpan={5} className="text-center py-12 text-gray-400 italic text-sm">No patients / reports found.</td></tr>
                                     ) : (
                                         filteredClientCustomerRows.map(row => {
                                             const hasUnseen = row.unread_report_count > 0;
@@ -648,7 +722,11 @@ const ViewDirectory: React.FC = () => {
                                                 <tr
                                                     key={row.row_key}
                                                     onClick={() => handleOpenEntryModal(row)}
-                                                    className="hover:bg-slate-50 border-b border-slate-100 cursor-pointer transition-colors"
+                                                    className={`border-b cursor-pointer transition-all ${
+                                                        hasUnseen
+                                                            ? 'bg-rose-50/90 hover:bg-rose-100/90 border-rose-200 shadow-[inset_4px_0_0_0_#e11d48,0_0_16px_rgba(244,63,94,0.22)]'
+                                                            : 'hover:bg-slate-50 border-slate-100'
+                                                    }`}
                                                 >
                                                     <td className="py-3 px-4">
                                                         <div className="flex items-center gap-2">
@@ -666,50 +744,44 @@ const ViewDirectory: React.FC = () => {
                                                             {row.display_customer_id}
                                                         </div>
                                                     </td>
-                                                    <td className="py-3 px-4">
-                                                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg text-xs font-bold border ${
-                                                            hasUnseen
-                                                                ? 'bg-rose-50 text-rose-700 border-rose-200'
-                                                                : row.report_count > 0
-                                                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-100'
-                                                                    : 'bg-slate-50 text-slate-400 border-slate-200'
-                                                        }`}>
-                                                            <i className="fa-solid fa-file-medical text-[10px]"></i>
-                                                            <span>{row.report_count} File{row.report_count === 1 ? '' : 's'}</span>
-                                                        </span>
+                                                    <td className="py-3 px-4 whitespace-nowrap">
+                                                        {(() => {
+                                                            const [d, t] = (row.display_date || '').split(' • ');
+                                                            return (
+                                                                <>
+                                                                    <div className="text-xs font-semibold text-gray-700">{d || row.display_date}</div>
+                                                                    {t && <div className="text-xs font-mono font-semibold text-gray-500 mt-0.5">{t}</div>}
+                                                                </>
+                                                            );
+                                                        })()}
                                                     </td>
-                                                    <td className="py-3 px-4">
+                                                    <td className="py-3 px-4 whitespace-nowrap">
                                                         {row.display_doc_id ? (
                                                             <span className="font-mono text-xs font-bold text-indigo-600">{row.display_doc_id}</span>
                                                         ) : (
                                                             <span className="text-xs text-gray-400 font-mono italic">N/A</span>
                                                         )}
                                                     </td>
-                                                    <td className="py-3 px-4 text-xs font-semibold text-gray-500">{row.display_date}</td>
                                                     <td className="py-3 px-4">
-                                                        {row.report_count === 0 ? (
-                                                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">
-                                                                Pending
-                                                            </span>
-                                                        ) : hasUnseen ? (
-                                                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-black bg-rose-50 text-rose-600 border border-rose-200 animate-pulse">
-                                                                Unread
+                                                        {row.lab_name && row.lab_name !== 'N/A' ? (
+                                                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-slate-100 text-slate-700 border border-slate-200">
+                                                                {row.lab_name}
                                                             </span>
                                                         ) : (
-                                                            <span className="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-150">
-                                                                Viewed
-                                                            </span>
+                                                            <span className="text-xs text-gray-400 font-mono italic">N/A</span>
                                                         )}
                                                     </td>
-                                                    <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => handleOpenEntryModal(row)}
-                                                            className="px-3 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
-                                                        >
-                                                            <i className={`fa-solid ${isReportViewBlocked ? 'fa-lock' : 'fa-folder-open'} text-[10px]`}></i>
-                                                            <span>Reports</span>
-                                                        </button>
+                                                    <td className="py-3 px-4 text-right">
+                                                        <span className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold border ${
+                                                            hasUnseen
+                                                                ? 'bg-rose-50 text-rose-700 border-rose-200'
+                                                                : row.report_count > 0
+                                                                    ? 'bg-indigo-50 text-indigo-700 border-indigo-100'
+                                                                    : 'bg-slate-50 text-slate-400 border-slate-200'
+                                                        }`}>
+                                                            <i className={`fa-solid ${isReportViewBlocked ? 'fa-lock' : 'fa-file-medical'} text-[10px]`}></i>
+                                                            <span>{row.report_count} File{row.report_count === 1 ? '' : 's'}</span>
+                                                        </span>
                                                     </td>
                                                 </tr>
                                             );
@@ -931,15 +1003,132 @@ const ViewDirectory: React.FC = () => {
                                 <div className="w-20 h-20 bg-indigo-50 rounded-full flex items-center justify-center text-indigo-600 shadow-inner mx-auto mb-3 border border-indigo-100 relative">
                                     <i className="fa-solid fa-circle-user text-5xl"></i>
                                 </div>
+                                <p className="text-[10px] text-slate-400 font-mono italic uppercase tracking-wider mb-0.5">{selectedEntry.display_customer_id}</p>
                                 <h4 className="text-lg font-extrabold text-slate-800">{selectedEntry.customer_name}</h4>
-                                <p className="text-[10px] text-slate-400 font-mono italic uppercase tracking-wider mt-0.5">{selectedEntry.display_customer_id}</p>
 
-                                <div className="flex flex-wrap justify-center gap-x-4 gap-y-2 mt-3.5 text-xs text-slate-600 font-bold bg-slate-50 p-3 rounded-xl border border-slate-100 max-w-md mx-auto">
-                                    <div className="flex items-center gap-1.5"><i className="fa-solid fa-phone text-slate-400 text-[10px]"></i>{selectedEntry.mobile || 'No Mobile'}</div>
-                                    <div className="flex items-center gap-1.5"><i className={`fa-solid ${selectedEntry.gender === 'Male' ? 'fa-mars text-blue-500' : 'fa-venus text-pink-500'} text-[10px]`}></i>{selectedEntry.gender || 'N/A'}</div>
-                                    <div className="flex items-center gap-1.5"><i className="fa-solid fa-calendar text-slate-400 text-[10px]"></i>{selectedEntry.dob_formatted !== 'N/A' ? selectedEntry.dob_formatted : selectedEntry.display_age}</div>
+                                <div className="mt-3.5 bg-slate-50 p-3.5 rounded-xl border border-slate-100 max-w-md mx-auto space-y-2">
+                                    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-sm font-extrabold text-slate-800">
+                                        <div className="flex items-center gap-1.5">
+                                            <i className={`fa-solid ${selectedEntry.gender === 'Male' ? 'fa-mars text-blue-500' : 'fa-venus text-pink-500'} text-sm`}></i>
+                                            <span>{selectedEntry.gender || 'NA'}</span>
+                                        </div>
+                                        <span className="text-slate-300">•</span>
+                                        <div className="flex items-center gap-1.5">
+                                            <i className="fa-solid fa-calendar text-slate-400 text-xs"></i>
+                                            <span>
+                                                {selectedEntry.dob_formatted !== 'N/A'
+                                                    ? selectedEntry.dob_formatted
+                                                    : ((selectedEntry.display_age || 'NA')
+                                                        .replace(/\b0+[MD]\b/gi, '')
+                                                        .replace(/\b(\d+)\s*Y\b/gi, (_, n) => `${n} ${Number(n) === 1 ? 'Year' : 'Years'}`)
+                                                        .replace(/\s+/g, ' ')
+                                                        .trim() || selectedEntry.display_age)}
+                                            </span>
+                                        </div>
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs font-bold text-slate-600 pt-2 border-t border-slate-200/70">
+                                        <div className="flex items-center gap-1.5"><i className="fa-solid fa-phone text-slate-400 text-[10px]"></i><span>{selectedEntry.mobile || 'NA'}</span></div>
+                                        <div className="flex items-center gap-1.5"><i className="fa-solid fa-user-doctor text-indigo-500 text-[10px]"></i><span>Dr: <span className="text-slate-800">{selectedEntry.referred_by || selectedCustomerEntries[0]?.referred_by || 'Self'}</span></span></div>
+                                    </div>
                                 </div>
                             </div>
+
+                            {/* Collapsible Order & Tests Dropdown */}
+                            {selectedCustomerEntries.length > 0 && (
+                                <div className="mt-4 border border-slate-200 rounded-xl overflow-hidden bg-slate-50/70">
+                                    <button
+                                        type="button"
+                                        onClick={handleToggleBillingDropdown}
+                                        className="w-full px-3.5 py-2.5 flex items-center justify-between gap-2 hover:bg-slate-100/80 transition-colors cursor-pointer text-left"
+                                    >
+                                        <div className="flex items-center gap-2 min-w-0">
+                                            <span className="w-6 h-6 rounded-lg bg-indigo-100 text-indigo-600 flex items-center justify-center shrink-0">
+                                                <i className="fa-solid fa-flask-vial text-[11px]"></i>
+                                            </span>
+                                            <span className="text-xs font-extrabold text-slate-700 uppercase tracking-wider truncate">Order &amp; Test Details</span>
+                                            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-slate-200 text-slate-600 shrink-0">
+                                                {modalBillingTotals.totalTests} Test{modalBillingTotals.totalTests === 1 ? '' : 's'}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-2.5 shrink-0">
+                                            <span className="hidden sm:inline text-[11px] font-bold text-slate-500">
+                                                MRP <span className="text-slate-700">₹{modalBillingTotals.totalMrp.toLocaleString('en-IN')}</span> • B2B <span className="text-indigo-700">₹{modalBillingTotals.totalB2b.toLocaleString('en-IN')}</span>
+                                            </span>
+                                            <i className={`fa-solid fa-chevron-down text-xs text-slate-400 transition-transform duration-200 ${isBillingDropdownOpen ? 'rotate-180 text-indigo-600' : ''}`}></i>
+                                        </div>
+                                    </button>
+
+                                    {isBillingDropdownOpen && (
+                                        <div className="border-t border-slate-200 bg-white p-3.5 space-y-3">
+                                            <div className="grid grid-cols-3 gap-2">
+                                                <div className="bg-slate-50 border border-slate-100 rounded-lg p-2 text-center">
+                                                    <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Tests Done</div>
+                                                    <div className="text-sm font-black text-slate-800 mt-0.5">{modalBillingTotals.totalTests}</div>
+                                                </div>
+                                                <div className="bg-emerald-50/60 border border-emerald-100 rounded-lg p-2 text-center">
+                                                    <div className="text-[9px] font-bold text-emerald-700 uppercase tracking-wider">Total MRP</div>
+                                                    <div className="text-sm font-black text-emerald-800 mt-0.5">₹{modalBillingTotals.totalMrp.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
+                                                </div>
+                                                <div className="bg-indigo-50/60 border border-indigo-100 rounded-lg p-2 text-center">
+                                                    <div className="text-[9px] font-bold text-indigo-700 uppercase tracking-wider">Total B2B</div>
+                                                    <div className="text-sm font-black text-indigo-800 mt-0.5">₹{modalBillingTotals.totalB2b.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</div>
+                                                </div>
+                                            </div>
+
+                                            {isLoadingDetails ? (
+                                                <div className="py-4 text-center text-xs font-bold text-slate-400 flex items-center justify-center gap-2">
+                                                    <i className="fa-solid fa-spinner fa-spin text-indigo-500"></i>
+                                                    <span>Loading test breakdown...</span>
+                                                </div>
+                                            ) : (
+                                                <div className="space-y-2.5 max-h-56 overflow-y-auto pr-0.5">
+                                                    {selectedCustomerEntries.map(rcpt => {
+                                                        const detail = rcpt.receipt_id ? receiptDetailsCache[rcpt.receipt_id] : undefined;
+                                                        const items = detail?.items || [];
+                                                        return (
+                                                            <div key={rcpt.row_key} className="border border-slate-100 rounded-lg overflow-hidden">
+                                                                <div className="bg-slate-50 px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px] border-b border-slate-100">
+                                                                    <div className="font-bold text-slate-700 flex items-center gap-1.5">
+                                                                        <span className="font-mono text-indigo-600">{rcpt.display_doc_id}</span>
+                                                                        {rcpt.lab_name && rcpt.lab_name !== 'N/A' && (
+                                                                            <span className="text-slate-400 uppercase">• {rcpt.lab_name}</span>
+                                                                        )}
+                                                                    </div>
+                                                                    <span className="text-slate-400 font-mono">{rcpt.display_date}</span>
+                                                                </div>
+                                                                {items.length > 0 ? (
+                                                                    <table className="w-full text-xs">
+                                                                        <thead className="bg-white text-[9px] uppercase tracking-wider text-slate-400 border-b border-slate-100">
+                                                                            <tr>
+                                                                                <th className="py-1.5 px-2.5 text-left font-bold w-7">#</th>
+                                                                                <th className="py-1.5 px-2 text-left font-bold">Test / Package</th>
+                                                                                <th className="py-1.5 px-2 text-right font-bold">MRP</th>
+                                                                                <th className="py-1.5 px-2.5 text-right font-bold">B2B</th>
+                                                                            </tr>
+                                                                        </thead>
+                                                                        <tbody className="divide-y divide-slate-100">
+                                                                            {items.map((item: any, idx: number) => (
+                                                                                <tr key={item.id || idx} className="hover:bg-slate-50/70">
+                                                                                    <td className="py-1.5 px-2.5 text-slate-400 font-mono text-[10px]">{idx + 1}</td>
+                                                                                    <td className="py-1.5 px-2 font-semibold text-slate-700 text-[11px]">{item.package_name}</td>
+                                                                                    <td className="py-1.5 px-2 text-right font-mono text-[11px] text-slate-600">₹{Number(item.mrp || 0).toFixed(2)}</td>
+                                                                                    <td className="py-1.5 px-2.5 text-right font-mono font-bold text-[11px] text-indigo-700">₹{Number(item.b2b_price || 0).toFixed(2)}</td>
+                                                                                </tr>
+                                                                            ))}
+                                                                        </tbody>
+                                                                    </table>
+                                                                ) : (
+                                                                    <div className="p-2.5 text-[11px] text-slate-400 italic text-center">No test items found.</div>
+                                                                )}
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
 
                             <div className="border-t border-slate-100 pt-5 mt-5">
                                 <div className="flex items-center justify-between mb-4">
@@ -1156,9 +1345,11 @@ const ViewDirectory: React.FC = () => {
                                                     <span className="px-2 py-0.5 rounded text-[11px] font-black bg-indigo-50 text-indigo-700 border border-indigo-100">
                                                         {rcpt.display_amount}
                                                     </span>
-                                                    <Link to={`/receipt/${rcpt.receipt_id}`} className="w-7 h-7 flex items-center justify-center bg-white hover:bg-indigo-600 hover:text-white text-slate-400 rounded-lg border border-slate-200" title="View Receipt">
-                                                        <i className="fa-solid fa-file-pdf text-[11px]"></i>
-                                                    </Link>
+                                                    {!isClient && (
+                                                        <Link to={`/receipt/${rcpt.receipt_id}`} className="w-7 h-7 flex items-center justify-center bg-white hover:bg-indigo-600 hover:text-white text-slate-400 rounded-lg border border-slate-200" title="View Receipt">
+                                                            <i className="fa-solid fa-file-pdf text-[11px]"></i>
+                                                        </Link>
+                                                    )}
                                                     {isAdmin && (
                                                         <Link to={`/admin/receipts/edit/${rcpt.receipt_id}`} className="w-7 h-7 flex items-center justify-center bg-white hover:bg-yellow-500 hover:text-white text-slate-400 rounded-lg border border-slate-200" title="Edit Receipt">
                                                             <i className="fa-solid fa-pen text-[10px]"></i>

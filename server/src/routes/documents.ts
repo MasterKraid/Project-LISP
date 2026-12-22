@@ -261,24 +261,34 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
 
             // 4. Calculate new B2B cost from the submitted items with database verification
             let newB2BCost = 0;
+            const clientListIds = newTargetClientId !== -1
+                ? (db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(newTargetClientId) as { package_list_id: number }[]).map(row => row.package_list_id)
+                : [];
+
             const itemsWithB2B = (payload.items || []).map((item: any) => {
                 let actualB2B = 0;
+                let resolvedListId = Number(item.package_list_id || payload.package_list_id) || null;
                 if (newTargetClientId !== -1) {
-                    const clientAccess = db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(newTargetClientId) as { package_list_id: number }[];
-                    const listIds = clientAccess.map(row => row.package_list_id);
-                    const itemPkgListId = Number(item.package_list_id || payload.package_list_id);
-                    if (!itemPkgListId || !listIds.includes(itemPkgListId)) {
-                        throw new Error(`Unauthorized or missing rate category for item: ${item.name}`);
+                    if (clientListIds.length === 0) {
+                        throw new Error(`No rate lists assigned to client for item: ${item.name}`);
                     }
-                    const pkg = db.prepare(`SELECT b2b_price FROM packages WHERE package_list_id = ? AND name = ?`).get(itemPkgListId, item.name) as Package | undefined;
+                    let pkg: { package_list_id: number; b2b_price: number } | undefined;
+                    if (resolvedListId && clientListIds.includes(resolvedListId)) {
+                        pkg = db.prepare(`SELECT package_list_id, b2b_price FROM packages WHERE package_list_id = ? AND UPPER(TRIM(name)) = UPPER(TRIM(?)) LIMIT 1`).get(resolvedListId, item.name) as any;
+                    }
+                    if (!pkg) {
+                        const placeholders = clientListIds.map(() => '?').join(',');
+                        pkg = db.prepare(`SELECT package_list_id, b2b_price FROM packages WHERE package_list_id IN (${placeholders}) AND UPPER(TRIM(name)) = UPPER(TRIM(?)) LIMIT 1`).get(...clientListIds, item.name) as any;
+                    }
                     if (pkg) {
                         actualB2B = pkg.b2b_price;
+                        resolvedListId = pkg.package_list_id;
                     } else {
-                        throw new Error(`Test '${item.name}' is not available in the selected laboratory/rate database.`);
+                        throw new Error(`Test '${item.name}' is not available in the client's authorized rate database.`);
                     }
                     newB2BCost += actualB2B;
                 }
-                return { ...item, b2b_price: actualB2B };
+                return { ...item, package_list_id: resolvedListId, b2b_price: actualB2B };
             });
 
             // 5. Handle wallet adjustments cleanly without mutating past transaction ledger

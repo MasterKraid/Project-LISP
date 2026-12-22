@@ -14,6 +14,7 @@ interface ItemRow {
     mrp: number;
     b2b_price: number;
     discount: number;
+    package_list_id?: number;
     isFromDb: boolean;
 }
 
@@ -441,6 +442,7 @@ const ReceiptForm: React.FC = () => {
                     name: pkg ? pkg.name : name,
                     mrp: pkg ? pkg.mrp : item.mrp,
                     b2b_price: pkg ? pkg.b2b_price : item.b2b_price,
+                    package_list_id: selectedListId ? parseInt(selectedListId, 10) : item.package_list_id,
                     isFromDb: !!pkg
                 } : item
             );
@@ -539,11 +541,15 @@ const ReceiptForm: React.FC = () => {
         const receivedValue = receivedStr === '' ? calculations.netPayable : parseFloat(receivedStr);
 
         if (receivedValue > calculations.netPayable) {
-            alert("INVALID! RECEIVED AMOUNT CANNOT EXCEED NET PAYABLE. LEAVE BLANK FOR FULL PAYMENT.");
-            return;
+            if (isEditMode) {
+                setDetails(prev => ({ ...prev, amount_received: calculations.netPayable.toString(), due_amount_manual: '' }));
+            } else {
+                alert("INVALID! RECEIVED AMOUNT CANNOT EXCEED NET PAYABLE. LEAVE BLANK FOR FULL PAYMENT.");
+                return;
+            }
         }
 
-        if (calculations.amountDue < 0) {
+        if (!isEditMode && calculations.amountDue < 0) {
             alert("Received amount cannot be more than the final amount.");
             return;
         }
@@ -562,14 +568,15 @@ const ReceiptForm: React.FC = () => {
         setIsSubmitting(true);
 
         const validItems = items.filter(i => i.name && i.name.trim() !== '');
+        const parsedListId = selectedListId ? parseInt(selectedListId, 10) : NaN;
         const payload = {
             customer_data: { id: selectedCustomer?.id, ...newCustomer },
-            lab_id: parseInt(selectedLabId),
-            package_list_id: parseInt(selectedListId),
+            lab_id: selectedLabId ? parseInt(selectedLabId, 10) : undefined,
+            package_list_id: !isNaN(parsedListId) ? parsedListId : undefined,
             acting_as_client_id: actingAsClient ? actingAsClient.id : undefined,
             items: validItems.map(({ id, isFromDb, ...rest }) => ({
                 ...rest,
-                package_list_id: parseInt(selectedListId),
+                package_list_id: rest.package_list_id || (!isNaN(parsedListId) ? parsedListId : undefined),
                 discount: isNaN(rest.discount) ? 0 : rest.discount
             })),
             ...details,

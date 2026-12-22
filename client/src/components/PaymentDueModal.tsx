@@ -15,6 +15,18 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
     const [loadedSettings, setLoadedSettings] = useState<AdminSettings | null>(null);
     const [customAmount, setCustomAmount] = useState<string>('500');
     const [extraAmount, setExtraAmount] = useState<string>('0');
+    const [isMobileUser, setIsMobileUser] = useState<boolean>(() =>
+        typeof window !== 'undefined' &&
+        (/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 768)
+    );
+
+    useEffect(() => {
+        const handleResize = () => {
+            setIsMobileUser(/Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent) || window.innerWidth < 768);
+        };
+        window.addEventListener('resize', handleResize);
+        return () => window.removeEventListener('resize', handleResize);
+    }, []);
 
     useEffect(() => {
         if (isOpen && client) {
@@ -44,7 +56,7 @@ const PaymentDueModal: React.FC<PaymentDueModalProps> = ({ isOpen, onClose, clie
     const parsedExtra = Math.max(0, parseFloat(extraAmount) || 0);
     const parsedCustom = Math.max(0, parseFloat(customAmount) || 0);
     const effectiveAmount = dueAmount > 0 ? dueAmount + parsedExtra : parsedCustom;
-    const isOverQrLimit = effectiveAmount > 2000;
+    const isOverQrLimit = isMobileUser && effectiveAmount > 2000;
 
     const upiId = activeSettings?.upi_id || '';
     const orgName = activeSettings?.organization_name || activeSettings?.org_name || 'N/A';
