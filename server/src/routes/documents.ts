@@ -1,3 +1,5 @@
+import { today } from './quotes';
+import { amount, required } from './operations';
 import { Router } from 'express';
 import { db } from '../database';
 import { User, Receipt, Estimate, Customer, Branch, PackageList, Package, Transaction, Lab } from '../types';
@@ -64,6 +66,24 @@ const handleCustomerData = (customer_data: any, user_id: number): number => {
     return result.lastInsertRowid as number;
 };
 
+function checkCustom(payload:any,user:User,proxy:unknown) {
+    const custom = payload.items.filter((i:any)=>i.custom_code != null);
+    if (!custom.length && !payload.estimate_id) return null;
+    if (user.role !== 'ADMIN' || proxy || payload.acting_as_client_id) throw Error('Custom tests and estimate conversions require an administrator acting as self.');
+    const lab = db.prepare('SELECT l.id,l.logo_path FROM labs l JOIN lab_package_lists m ON m.lab_id=l.id WHERE l.id=? AND m.package_list_id=? AND l.is_deleted=0')
+        .get(payload.lab_id,payload.package_list_id) as Lab | undefined;
+    if (!lab) throw Error('Select a valid laboratory and rate list.');
+    for (const item of custom) {
+        item.custom_code=required(item.custom_code);
+        item.name=required(item.name);
+        item.package_list_id=Number(payload.package_list_id);
+        item.mother_cost=amount(item.mother_cost);
+        item.mrp=amount(item.mrp);
+        item.b2b_price=amount(item.b2b_price);
+    }
+    return lab;
+}
+
 router.post('/receipts', isAuthenticated, (req, res) => {
     const user = (req.session as any).user as User;
     const { payload, context } = req.body;
@@ -78,9 +98,10 @@ router.post('/receipts', isAuthenticated, (req, res) => {
                 targetClientId = acting_as_client_id;
             }
 
+            const selectedLab = checkCustom(payload,user,acting_as_client_id || req.headers['x-acting-as-client-id']);
             let totalB2BCost = 0;
             const itemsWithB2B = payload.items.map((item: any) => {
-                let actualB2B = 0;
+                let actualB2B = item.custom_code ? item.b2b_price : 0;
                 if (targetClientId !== -1) {
                     const clientAccess = db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(targetClientId) as { package_list_id: number }[];
                     const listIds = clientAccess.map(row => row.package_list_id);
@@ -107,6 +128,10 @@ router.post('/receipts', isAuthenticated, (req, res) => {
             // Calculate Mother B2B Costs for items
             let totalMotherCost = 0;
             const itemsWithMotherCost = itemsWithB2B.map((item: any) => {
+                if (item.custom_code) {
+                    totalMotherCost += item.mother_cost;
+                    return item;
+                }
                 const resolved = resolveItemMotherCost({
                     package_name: item.name,
                     package_list_id: item.package_list_id,
@@ -127,14 +152,19 @@ router.post('/receipts', isAuthenticated, (req, res) => {
                 totalMotherCost = totalB2BCost;
             }
 
-            const lab = (payload.items && payload.items.length > 0 && payload.items[0].package_list_id)
+            const lab = selectedLab || ((payload.items && payload.items.length > 0 && payload.items[0].package_list_id)
                 ? db.prepare('SELECT logo_path FROM labs JOIN lab_package_lists lpl ON labs.id = lpl.lab_id WHERE lpl.package_list_id = ? ORDER BY labs.is_deleted ASC, labs.id DESC LIMIT 1').get(payload.items[0].package_list_id) as Lab | undefined
-                : undefined;
+                : undefined);
 
             const receiptResult = db.prepare(`INSERT INTO receipts (customer_id, branch_id, created_at, total_mrp, amount_final, amount_received, amount_due, payment_method, referred_by, notes, patient_notes, num_tests, logo_path, created_by_user_id, acting_as_client_id, b2b_cost, mother_b2b_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
                 .run(customerId, branch.id, getISTDateTimeString(), payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, payload.patient_notes || null, payload.num_tests || payload.items.length, lab?.logo_path, user.id, acting_as_client_id || null, totalB2BCost, totalMotherCost);
 
             const receiptId = receiptResult.lastInsertRowid;
+            if (payload.estimate_id) {
+                if(user.role!=='ADMIN'||targetClientId!==-1||req.headers['x-acting-as-client-id']||
+                    !db.prepare("UPDATE estimates SET status='Converted',converted_receipt_id=? WHERE id=? AND status='Generated' AND valid_until>=? AND converted_receipt_id IS NULL")
+                    .run(receiptId,payload.estimate_id,today()).changes) throw Error('Estimate expired, cancelled or already converted.');
+            }
 
             // Auto-register doctor in doctors table if provided and not 'Self' / 'DR. SELF'
             const isSelf = ['SELF', 'DR. SELF', 'DR.SELF', 'DR SELF'].includes(payload.referred_by?.trim().toUpperCase() || '');
@@ -147,8 +177,8 @@ router.post('/receipts', isAuthenticated, (req, res) => {
                 }
             }
 
-            const insertItem = db.prepare('INSERT INTO receipt_items (receipt_id, package_name, mrp, discount_percentage, package_list_id, b2b_price, mother_cost) VALUES (?, ?, ?, ?, ?, ?, ?)');
-            itemsWithMotherCost.forEach((item: any) => insertItem.run(receiptId, item.name, item.mrp, item.discount, item.package_list_id || null, item.b2b_price || 0, item.mother_cost || 0));
+            const insertItem = db.prepare('INSERT INTO receipt_items (receipt_id, package_name, mrp, discount_percentage, package_list_id, b2b_price, mother_cost,custom_code,selected_lab_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            itemsWithMotherCost.forEach((item: any) => insertItem.run(receiptId, item.name, item.mrp, item.discount, item.package_list_id || null, item.b2b_price || 0, item.mother_cost || 0,item.custom_code || null,selectedLab?.id || null));
 
             let updatedUser: User | null = null;
             if (targetClientId !== -1) {
@@ -210,6 +240,10 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
             const existingReceipt = db.prepare('SELECT * FROM receipts WHERE id = ?').get(receiptId) as Receipt;
             if (!existingReceipt) throw new Error("Receipt not found.");
 
+            if ((user.role !== 'ADMIN' || req.headers['x-acting-as-client-id']) &&
+                db.prepare('SELECT 1 FROM receipt_items WHERE receipt_id=? AND custom_code IS NOT NULL').get(receiptId)) {
+                throw Error('An administrator acting as self must edit receipts with custom tests.');
+            }
             if (existingReceipt.data_entry_done === 1 && user.role !== 'ADMIN') {
                 throw new Error("Cannot edit a receipt that has already been marked as completed by data entry.");
             }
@@ -260,13 +294,14 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
             const customerId = handleCustomerData(payload.customer_data, newTargetClientId !== -1 ? newTargetClientId : user.id);
 
             // 4. Calculate new B2B cost from the submitted items with database verification
+            const selectedLab = checkCustom(payload,user,newTargetClientId !== -1 || oldClientId !== -1 || req.headers['x-acting-as-client-id']);
             let newB2BCost = 0;
             const clientListIds = newTargetClientId !== -1
                 ? (db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(newTargetClientId) as { package_list_id: number }[]).map(row => row.package_list_id)
                 : [];
 
             const itemsWithB2B = (payload.items || []).map((item: any) => {
-                let actualB2B = 0;
+                let actualB2B = item.custom_code ? item.b2b_price : 0;
                 let resolvedListId = Number(item.package_list_id || payload.package_list_id) || null;
                 if (newTargetClientId !== -1) {
                     if (clientListIds.length === 0) {
@@ -353,6 +388,10 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
             // 6. Calculate Mother B2B Costs for items
             let totalMotherCost = 0;
             const itemsWithMotherCost = itemsWithB2B.map((item: any) => {
+                if (item.custom_code) {
+                    totalMotherCost += item.mother_cost;
+                    return item;
+                }
                 const resolved = resolveItemMotherCost({
                     package_name: item.name,
                     package_list_id: item.package_list_id || payload.package_list_id,
@@ -375,13 +414,13 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
 
             // 7. Replace receipt items
             db.prepare('DELETE FROM receipt_items WHERE receipt_id = ?').run(receiptId);
-            const insertItem = db.prepare('INSERT INTO receipt_items (receipt_id, package_name, mrp, discount_percentage, package_list_id, b2b_price, mother_cost) VALUES (?, ?, ?, ?, ?, ?, ?)');
-            itemsWithMotherCost.forEach((item: any) => insertItem.run(receiptId, item.name, item.mrp, isNaN(item.discount) ? 0 : item.discount, item.package_list_id || payload.package_list_id || null, item.b2b_price || 0, item.mother_cost || 0));
+            const insertItem = db.prepare('INSERT INTO receipt_items (receipt_id, package_name, mrp, discount_percentage, package_list_id, b2b_price, mother_cost,custom_code,selected_lab_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
+            itemsWithMotherCost.forEach((item: any) => insertItem.run(receiptId, item.name, item.mrp, isNaN(item.discount) ? 0 : item.discount, item.package_list_id || payload.package_list_id || null, item.b2b_price || 0, item.mother_cost || 0,item.custom_code || null,selectedLab?.id || null));
 
             // 8. Resolve lab logo
-            const lab = (payload.items && payload.items.length > 0 && payload.items[0].package_list_id)
+            const lab = selectedLab || ((payload.items && payload.items.length > 0 && payload.items[0].package_list_id)
                 ? db.prepare('SELECT logo_path FROM labs JOIN lab_package_lists lpl ON labs.id = lpl.lab_id WHERE lpl.package_list_id = ? ORDER BY labs.is_deleted ASC, labs.id DESC LIMIT 1').get(payload.items[0].package_list_id) as Lab | undefined
-                : undefined;
+                : undefined);
 
             // 9. Update receipt metadata
             const nextPatientNotes = payload.patient_notes !== undefined ? (payload.patient_notes || null) : (existingReceipt.patient_notes || null);
@@ -394,47 +433,6 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
         res.json(result);
     } catch (e: any) {
         res.status(500).json({ message: `Receipt update failed: ${e.message}` });
-    }
-});
-
-router.post('/estimates', isAuthenticated, (req, res) => {
-    const user = (req.session as any).user as User;
-    const { payload, context } = req.body;
-    const { branch, acting_as_client_id } = context || {};
-
-    try {
-        const targetClientId = user.role === 'CLIENT'
-            ? user.id
-            : ((acting_as_client_id && (user.role === 'ADMIN' || user.role === 'DATA_ENTRY' || user.master_data_entry)) ? Number(acting_as_client_id) : -1);
-        if (targetClientId !== -1) {
-            const client = db.prepare(`
-                SELECT wallet_balance, allow_negative_balance, negative_balance_allowed_until,
-                       creation_blocked, creation_unblocked_until
-                FROM users WHERE id = ?
-            `).get(targetClientId) as any;
-            if (client && ((client.creation_blocked && !isUnblockActive(client.creation_unblocked_until)) || (client.wallet_balance <= -1 && !isClientCreationAllowed(client)))) {
-                return res.status(403).json({ message: 'Creation Block is active.' });
-            }
-        }
-        const result = db.transaction(() => {
-            const customerId = handleCustomerData(payload.customer_data, user.id);
-            const branchId = branch?.id || user.branchId;
-
-            const estimateResult = db.prepare(`
-                INSERT INTO estimates (customer_id, branch_id, created_at, total_mrp, amount_final, payment_method, referred_by, notes, num_tests, created_by_user_id)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            `).run(customerId, branchId, getISTDateTimeString(), payload.total_mrp, payload.amount_final, payload.payment_method, payload.referred_by, payload.notes, payload.num_tests || payload.items.length, user.id);
-
-            const estimateId = estimateResult.lastInsertRowid;
-            const insertItem = db.prepare('INSERT INTO estimate_items (estimate_id, package_name, mrp, discount_percentage) VALUES (?, ?, ?, ?)');
-            payload.items.forEach((item: any) => insertItem.run(estimateId, item.name, item.mrp, item.discount));
-
-            return db.prepare('SELECT * FROM estimates WHERE id = ?').get(estimateId) as Estimate;
-        })();
-
-        res.status(201).json(result);
-    } catch (e: any) {
-        res.status(500).json({ message: `Estimate creation failed: ${e.message}` });
     }
 });
 
@@ -455,7 +453,7 @@ router.get('/receipts/:id', isAuthenticated, (req, res) => {
         }
 
         const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(receipt.customer_id) as Customer;
-        const items = db.prepare('SELECT id, package_name, mrp, discount_percentage, package_list_id, b2b_price, mother_cost FROM receipt_items WHERE receipt_id = ?').all(req.params.id) as any[];
+        const items = db.prepare('SELECT * FROM receipt_items WHERE receipt_id = ?').all(req.params.id) as any[];
         
         let targetClientId = -1;
         if (receipt.acting_as_client_id) {
@@ -493,7 +491,9 @@ router.get('/receipts/:id', isAuthenticated, (req, res) => {
         // Resolve lab information and package_list_id from items
         let labInfo: { lab_id: number; lab_name: string } | undefined = undefined;
         const firstItemWithList = items.find(i => i.package_list_id);
-        if (firstItemWithList) {
+        if (firstItemWithList?.selected_lab_id) {
+            labInfo = db.prepare('SELECT id as lab_id,name as lab_name FROM labs WHERE id=?').get(firstItemWithList.selected_lab_id) as any;
+        } else if (firstItemWithList) {
             labInfo = db.prepare(`
                 SELECT l.id as lab_id, l.name as lab_name
                 FROM labs l
@@ -505,6 +505,7 @@ router.get('/receipts/:id', isAuthenticated, (req, res) => {
 
         // Calculate per-item mother cost and margin using unified resolver
         enrichedItems = enrichedItems.map(item => {
+            if (item.custom_code) return {...item,code_name:item.custom_code,margin:item.mrp*(1-item.discount_percentage/100)-item.mother_cost};
             const res = resolveItemMotherCost(item, receipt);
             const effectiveMotherCost = (typeof item.mother_cost === 'number' && item.mother_cost > 0)
                 ? item.mother_cost
@@ -578,29 +579,6 @@ router.get('/receipts/:id', isAuthenticated, (req, res) => {
 
         const branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(receipt.branch_id) as Branch;
         res.json({ receipt: enrichedReceipt, customer, items: enrichedItems, branch });
-    } catch (e: any) { res.status(500).json({ message: e.message }); }
-});
-
-router.get('/estimates/:id', isAuthenticated, (req, res) => {
-    try {
-        const estimate = db.prepare('SELECT * FROM estimates WHERE id = ?').get(req.params.id) as Estimate;
-        if (!estimate) return res.status(404).json({ message: "Estimate not found" });
-
-        const user = (req.session as any).user as User;
-        if (user.role === 'CLIENT') {
-            if (estimate.created_by_user_id !== user.id) {
-                return res.status(403).json({ message: "Forbidden: You do not have permission to view this estimate." });
-            }
-        } else if (user.role === 'GENERAL_EMPLOYEE') {
-            if (estimate.branch_id !== user.branchId) {
-                return res.status(403).json({ message: "Forbidden: You do not have permission to view estimates from other branches." });
-            }
-        }
-
-        const customer = db.prepare('SELECT * FROM customers WHERE id = ?').get(estimate.customer_id) as Customer;
-        const items = db.prepare('SELECT id, package_name, mrp, discount_percentage FROM estimate_items WHERE estimate_id = ?').all(req.params.id);
-        const branch = db.prepare('SELECT * FROM branches WHERE id = ?').get(estimate.branch_id) as Branch;
-        res.json({ estimate, customer, items, branch });
     } catch (e: any) { res.status(500).json({ message: e.message }); }
 });
 
@@ -709,9 +687,9 @@ router.get('/data-entry/receipts', isAuthenticated, (req, res) => {
             // Resolve Associated Lab Info dynamically using 3-step prioritized query (preferring active labs & Apollo over deleted/other labs)
             let labInfo = db.prepare(`
                 SELECT DISTINCT l.id as lab_id, l.name as lab_name
-                FROM labs l
-                JOIN lab_package_lists lpl ON l.id = lpl.lab_id
-                JOIN receipt_items ri ON lpl.package_list_id = ri.package_list_id
+                FROM receipt_items ri
+                LEFT JOIN lab_package_lists lpl ON ri.selected_lab_id IS NULL AND lpl.package_list_id = ri.package_list_id
+                JOIN labs l ON l.id = COALESCE(ri.selected_lab_id,lpl.lab_id)
                 WHERE ri.receipt_id = ? AND ri.package_list_id IS NOT NULL
                 ORDER BY l.is_deleted ASC, l.id DESC
                 LIMIT 1
@@ -748,7 +726,7 @@ router.get('/data-entry/receipts', isAuthenticated, (req, res) => {
 
             const resolvedLabId = labInfo?.lab_id || null;
             const items = db.prepare(`
-                SELECT ri.package_name, MAX(p.code_name) as code_name
+                SELECT ri.package_name, COALESCE(ri.custom_code,MAX(p.code_name)) as code_name
                 FROM receipt_items ri
                 LEFT JOIN packages p ON UPPER(TRIM(ri.package_name)) = UPPER(TRIM(p.name)) AND (
                     ri.package_list_id = p.package_list_id OR 
@@ -761,7 +739,7 @@ router.get('/data-entry/receipts', isAuthenticated, (req, res) => {
                     ))
                 )
                 WHERE ri.receipt_id = ?
-                GROUP BY ri.package_name
+                GROUP BY ri.package_name,ri.custom_code
             `).all(r.acting_as_client_id, r.created_by_user_id, resolvedLabId, resolvedLabId, resolvedLabId, r.id) as any[];
 
             let creator = r.user_alias || r.username;

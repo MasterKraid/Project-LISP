@@ -3,12 +3,20 @@ import { useAuth } from '../context/AuthContext';
 import { apiService } from '../services/api';
 import DashboardLink from '../components/DashboardLink';
 import PaymentDueModal from '../components/PaymentDueModal';
-import { ReceiptIcon, EstimateIcon, CustomersIcon, LogoutIcon, WalletIcon, RatelistIcon } from '../components/icons';
+import { ReceiptIcon, CustomersIcon, LogoutIcon, WalletIcon, RatelistIcon } from '../components/icons';
 import { sendLocalNotification } from '../utils/notifications';
 
 const UserDashboard: React.FC = () => {
-  const { user, branch, logout, setActingAsClient } = useAuth();
+  const { user, branch, logout, setActingAsClient, refreshUser } = useAuth();
   const [unreadReports, setUnreadReports] = useState(0);
+  useEffect(() => {
+    if (user?.role !== 'CLIENT') return;
+    const refresh = () => { if (!document.hidden) void refreshUser(); };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [user?.id]);
+
   const [isDueModalOpen, setIsDueModalOpen] = useState(false);
 
   // Clear acting-as-client when returning to dashboard
@@ -171,22 +179,9 @@ const UserDashboard: React.FC = () => {
                       <DashboardLink to="/my-analysis" icon={<i className="fa-solid fa-chart-line"></i>} text="Performance Analysis" />
                     </li>
                   </>
-                ) : user?.role === 'DATA_ENTRY' ? null : (
-                  <li>
-                    <DashboardLink 
-                      to="/estimate-form" 
-                      icon={<EstimateIcon />} 
-                      text={
-                        <div className="flex items-center justify-between w-full">
-                          <span>Create New Estimate</span>
-                          <span className="text-[10px] font-bold uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-300 px-2 py-0.5 rounded-full flex items-center gap-1 shadow-sm">
-                            <i className="fa-solid fa-person-digging text-[10px]"></i> WIP
-                          </span>
-                        </div>
-                      } 
-                    />
-                  </li>
-                )}
+                ) : null}
+                {user?.role === 'CLIENT' && !!user.material_access && <li><DashboardLink to="/materials" icon={<i className="fa-solid fa-box-open"/>} text="Order Materials" /></li>}
+
 
                 <li>
                   <DashboardLink 

@@ -1,6 +1,7 @@
+import CustomTests,{Custom} from '../components/CustomTests';
 import { clearDirectoryCache } from './admin/ViewDirectory';
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate, Link, useParams } from 'react-router-dom';
+import { useLocation, useNavigate, Link, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
 import CleanSelect from '../components/CleanSelect';
 import { useAuth } from '../context/AuthContext';
@@ -10,6 +11,9 @@ import SearchableDropdown, { SearchableDropdownHandle } from '../components/Sear
 import { useRef } from 'react';
 
 interface ItemRow {
+    custom_code?: string;
+    mother_cost?: number;
+    quoted?: boolean;
     id: number;
     name: string;
     mrp: number;
@@ -24,6 +28,7 @@ const prefixOptions = ['Mr.', 'Mrs.', 'Miss.', 'Baby.', 'Master.', 'Dr.', 'B/O',
 const ReceiptForm: React.FC = () => {
     const { id } = useParams() as { id?: string };
     const isEditMode = id !== undefined;
+    const conversion = useLocation().state?.conversion;
     const { user, branch, updateUser, refreshUser, actingAsClient, setActingAsClient } = useAuth();
     const navigate = useNavigate();
 
@@ -140,7 +145,7 @@ const ReceiptForm: React.FC = () => {
             setLabs(data);
             if (data.length > 0) {
                 const currentLabStillExists = data.some(l => l.id.toString() === selectedLabId);
-                if (!currentLabStillExists && !id) {
+                if (!currentLabStillExists && !id && !conversion) {
                     setSelectedLabId(data[0].id.toString());
                 }
             } else {
@@ -175,7 +180,7 @@ const ReceiptForm: React.FC = () => {
                         email: customer.email || '',
                         dob: customer.dob || '',
                         age: customer.age?.toString() || '',
-                        age_years: customer.age_years?.toString() || '',
+                        age_years: (customer.age_years??customer.age)?.toString() || '',
                         age_months: customer.age_months?.toString() || '',
                         age_days: customer.age_days?.toString() || '',
                         gender: customer.gender || 'Male'
@@ -204,6 +209,7 @@ const ReceiptForm: React.FC = () => {
                     const formatted = receiptItems.map((item, idx) => ({
                         id: Date.now() + idx,
                         name: item.package_name,
+                        custom_code: item.custom_code, mother_cost:item.mother_cost,
                         mrp: item.mrp,
                         b2b_price: item.b2b_price || 0,
                         discount: item.discount_percentage,
@@ -220,6 +226,21 @@ const ReceiptForm: React.FC = () => {
             }
         }
     }, [id]);
+
+    useEffect(()=>{
+        if(!conversion || id || user?.role!=='ADMIN')return;
+        const {patient,option,referred,notes}=conversion;
+        const list=String(option.listId);
+        editPendingListId.current=list;
+        setSelectedLabId(String(option.labId));
+        setSelectedListId(list);
+        if(patient.id)handleSelectCustomer(patient);
+        else {
+            setNewCustomer(prev=>({...prev,name:patient.name||'',mobile:patient.mobile||'',age_years:String(patient.age_years||''),prefix:patient.gender==='Female'?'Ms.':'Mr.',gender:patient.gender||'Male'}));
+        }
+        setDetails(prev=>({...prev,referred_by:referred||'DR. SELF',notes:notes||''}));
+        setItems(option.items.map((item:ItemRow,n:number)=>({...item,id:Date.now()+n,quoted:true,isFromDb:true})));
+    },[conversion,id]);
 
     // Handle cascading dropdowns
     useEffect(() => {
@@ -268,7 +289,7 @@ const ReceiptForm: React.FC = () => {
             setItems(prevItems => {
                 let changed = false;
                 const updated = prevItems.map(item => {
-                    if (item.name && item.isFromDb) {
+                    if (item.name && item.isFromDb && !item.custom_code && !item.quoted) {
                         const matchedPkg = packages.find(p => p.name === item.name);
                         if (!matchedPkg) {
                             return item; // Do not wipe prices if test not in list during load
@@ -307,7 +328,7 @@ const ReceiptForm: React.FC = () => {
             email: customer.email || '',
             dob: customer.dob || '',
             age: customer.age?.toString() || '',
-            age_years: customer.age_years?.toString() || '',
+            age_years: (customer.age_years??customer.age)?.toString() || '',
             age_months: customer.age_months?.toString() || '',
             age_days: customer.age_days?.toString() || '',
             gender
@@ -456,7 +477,19 @@ const ReceiptForm: React.FC = () => {
     };
 
     const addItem = () => setItems(prev => [...prev, { id: Date.now(), name: '', mrp: 0, b2b_price: 0, discount: 0, isFromDb: false }]);
-    const removeItem = (id: number) => items.length > 1 && setItems(items.filter(item => item.id !== id));
+    const removeItem = (id: number) => {
+        if(items.length===1) setItems([{id:Date.now(),name:'',mrp:0,b2b_price:0,discount:0,isFromDb:false}]);
+        else setItems(items.filter(item => item.id !== id));
+    };
+    const customAllowed = user?.role === 'ADMIN' && !actingAsClient;
+    useEffect(()=>{
+        if(!customAllowed) setItems(prev=>prev.some(i=>i.custom_code)?prev.filter(i=>!i.custom_code):prev);
+    },[customAllowed]);
+    function addCustom(test:Custom, replace?:number) {
+        const existing=replace?items.find(i=>i.id===replace):items.find(i=>i.custom_code===test.custom_code && i.name===test.name);
+        const item={...test,discount:existing?.discount||0,package_list_id:Number(selectedListId),isFromDb:true,id:existing?.id??Date.now()};
+        setItems(existing?items.map(i=>i.id===existing.id?item:i):[...items.filter(i=>i.name),item]);
+    }
 
     const handleApplyDiscountToAll = () => {
         const disc = parseFloat(applyDiscount);
@@ -569,6 +602,7 @@ const ReceiptForm: React.FC = () => {
         const validItems = items.filter(i => i.name && i.name.trim() !== '');
         const parsedListId = selectedListId ? parseInt(selectedListId, 10) : NaN;
         const payload = {
+            estimate_id: conversion?.estimateId,
             customer_data: { id: selectedCustomer?.id, ...newCustomer },
             lab_id: selectedLabId ? parseInt(selectedLabId, 10) : undefined,
             package_list_id: !isNaN(parsedListId) ? parsedListId : undefined,
@@ -978,7 +1012,9 @@ const ReceiptForm: React.FC = () => {
                                         : (showB2BDetails ? 'col-span-12 md:col-span-5' : 'col-span-12 md:col-span-7')
                                 }>
                                     <label className="md:hidden text-[10px] font-bold text-slate-400 uppercase mb-1 block">Test Name</label>
-                                    <SearchableDropdown ref={el => itemRefs.current[item.id] = el} options={dropdownOptions} value={item.name} onChange={name => handlePackageSelect(item.id, name)} onKeyDown={e => handleTestKeyDown(e, item.id)} placeholder="Choose Tests..." disabled={!selectedListId} />
+                                    {item.custom_code ? <div className="space-y-1 break-words"><strong>{item.custom_code} · {item.name}</strong>
+                                    {customAllowed&&<><div className="text-xs">B2B ₹{item.b2b_price} · Mother ₹{item.mother_cost}</div><CustomTests initial={item as Custom} onAdd={t=>addCustom(t,item.id)}/></>}</div> :
+                                    <SearchableDropdown ref={el => itemRefs.current[item.id] = el} options={dropdownOptions} value={item.name} onChange={name => handlePackageSelect(item.id, name)} onKeyDown={e => handleTestKeyDown(e, item.id)} placeholder="Choose Tests..." disabled={!selectedListId} />}
                                 </div>
                                 {isClientMode && showB2BDetails && (
                                     <div className="col-span-3 md:col-span-2 text-right">
@@ -1015,6 +1051,7 @@ const ReceiptForm: React.FC = () => {
                     <i className="fa-solid fa-plus"></i> Add Another Test
                 </button>
 
+                {customAllowed&&<div><CustomTests disabled={!selectedListId||!selectedLabId} onAdd={addCustom}/></div>}
                 {/* Patient Notes (Clinical History) - visible for all user types */}
                 <div className="pt-2">
                     <label className="text-xs font-bold text-slate-400 uppercase block mb-1">Patient Notes:</label>
@@ -1249,6 +1286,7 @@ const ReceiptForm: React.FC = () => {
 
     return (
         <div className="p-4 sm:p-8 max-w-5xl mx-auto min-h-screen">
+            {conversion&&<p className="p-3 rounded-xl bg-indigo-50 text-indigo-800">Converting estimate #{conversion.estimateId} · {conversion.option.lab}. Complete patient details and check payment before saving.</p>}
             {isCreationBlockedNotice && (
                 <div className="bg-rose-50 border border-rose-200 text-rose-800 p-4 rounded-2xl mb-6 text-sm font-bold flex items-start gap-3 shadow-sm">
                     <i className="fa-solid fa-lock text-rose-600 text-xl shrink-0 mt-0.5"></i>
@@ -1269,6 +1307,7 @@ const ReceiptForm: React.FC = () => {
                 {!isMobileView ? (
                     <div className="bg-white p-8 rounded-2xl shadow-2xl space-y-8 border border-slate-100">
                         <PageHeader
+                            showActingAs={!conversion && !items.some(i=>i.custom_code)}
                             title={isEditMode ? "Edit Receipt" : "New Receipt"}
                             subtitle={
                                 <div className="flex items-center gap-3 text-xs font-semibold text-slate-400 uppercase tracking-wider flex-wrap">

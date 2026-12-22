@@ -1,14 +1,16 @@
+import { Comparison,Quote } from './EstimateForm';
+import { Modal,btn,light,post,money } from '../components/Workspace';
 import React, { useState, useEffect, useMemo } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { apiService } from '../services/api';
+import { apiService,apiFetch } from '../services/api';
 import { Estimate, Customer, DocumentItem, Branch as BranchType } from '../types';
 
 declare const html2canvas: any;
 declare const jspdf: any;
 
 interface EstimatePageData {
-    estimate: Estimate;
+    estimate: Estimate & {snapshot?:Quote;valid_until?:string;status:string;converted_receipt_id?:number};
     customer: Customer;
     items: DocumentItem[];
     branch: BranchType;
@@ -27,7 +29,9 @@ const getCategoryForPackage = (packageName: string): 'Lab Tests' | 'Radiological
 
 const EstimateView: React.FC = () => {
     const { id } = useParams() as { id: string };
-    const { user } = useAuth();
+    const { user,actingAsClient } = useAuth();
+    const navigate=useNavigate();
+    const [review,setReview]=useState<{original:Quote['options'][number];latest:Quote['options'][number]}>();
     const [data, setData] = useState<EstimatePageData | null>(null);
     const [isLoading, setIsLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
@@ -219,6 +223,22 @@ const EstimateView: React.FC = () => {
 
     const { estimate, customer, items, branch } = formattedData;
 
+    const quote=estimate.snapshot;
+    const convert=(option:Quote['options'][number])=>{
+        navigate('/receipt-form',{state:{conversion:{option,patient:quote?.patient,estimateId:estimate.id,referred:estimate.referred_by,notes:estimate.notes}}});
+    };
+    async function compare(original:Quote['options'][number]){
+        try{
+            const saved=quote?.rows.some(r=>r.custom)?await apiFetch('/custom-tests'):[];
+            const rows=quote?.rows.map(r=>{
+                if(!r.custom)return r;
+                const current=saved.find((t:any)=>t.code===r.custom?.custom_code&&t.name===r.name);
+                return current?{...r,custom:{...r.custom,mrp:current.mrp,b2b_price:current.b2b_price,mother_cost:current.mother_cost}}:r;
+            });
+            const result=await post('/quotes/preview',{rows,options:[{labId:original.labId,listId:original.listId}]});
+            setReview({original,latest:result.options[0]});
+        }catch(e:any){alert(e.message)}
+    }
     return (
         <>
             <style>{`
@@ -290,7 +310,9 @@ const EstimateView: React.FC = () => {
                 <header className="text-center mb-6 pb-3 border-b border-slate-100">
                     <img src="/company-logo.png" alt="Company Logo" className="mx-auto h-16 mb-2" />
                     <p className="text-xs text-slate-500 font-medium">Dedicated To Care, Committed To Service</p>
-                    <div className="text-xl font-bold uppercase tracking-wider mt-3 text-slate-800">Medical Estimate</div>
+                    <div className="text-xl font-bold uppercase tracking-wider mt-3 text-slate-800">Medical Estimate · {estimate.status}</div>
+                    {estimate.valid_until&&<p>Valid through {estimate.valid_until}</p>}
+                    {quote?.options.length===1&&<p>{quote.options[0].lab}</p>}
                 </header>                {/* Meta Info */}
                 <div className="flex flex-row justify-between items-start gap-3 mb-5 pb-3 border-b border-slate-100 text-sm text-slate-600">
                     <div>
@@ -306,15 +328,15 @@ const EstimateView: React.FC = () => {
 
                 {/* Customer Details */}
                 <div className="grid grid-cols-2 gap-x-6 gap-y-2 mb-6 pb-4 border-b border-slate-100 text-sm text-slate-600">
-                    <div><span className="font-bold text-slate-400 text-xs block uppercase">Customer ID</span> CUST-{String(customer.id).padStart(10, '0')}</div>
+                    <div><span className="font-bold text-slate-400 text-xs block uppercase">Customer ID</span> {customer.id?'CUST-'+String(customer.id).padStart(10,'0'):'—'}</div>
                     <div><span className="font-bold text-slate-400 text-xs block uppercase">Mobile No</span> {customer.mobile || 'N/A'}</div>
                     <div><span className="font-bold text-slate-400 text-xs block uppercase">Patient Name</span> <span className="font-bold text-slate-800">{customer.prefix || ''} {customer.name}</span></div>
-                    <div><span className="font-bold text-slate-400 text-xs block uppercase">Age / DOB</span> {customer.dob ? new Date(customer.dob).toLocaleDateString('en-GB') : (customer.age ? `${customer.age} yrs` : 'N/A')}</div>
+                    <div><span className="font-bold text-slate-400 text-xs block uppercase">Age / DOB</span> {customer.dob ? new Date(customer.dob).toLocaleDateString('en-GB') : (customer.age_years || customer.age ? `${customer.age_years||customer.age} yrs` : 'N/A')}</div>
                     <div><span className="font-bold text-slate-400 text-xs block uppercase">Gender</span> {customer.gender || 'N/A'}</div>
                     <div><span className="font-bold text-slate-400 text-xs block uppercase">Referred By Dr.</span> {estimate.referred_by || 'Self'}</div>
                 </div>
 
-                {/* Items Table */}
+                {quote && quote.options.length>1 ? <Comparison data={quote}/> :
                 <div className="overflow-x-auto">
                     <table className="w-full border-collapse border border-slate-200 text-sm mb-6">
                         <thead>
@@ -368,6 +390,7 @@ const EstimateView: React.FC = () => {
                     </table>
                 </div>
 
+                }
                 {/* Footer */}
                 <footer className="flex flex-col sm:flex-row justify-between items-start sm:items-end mt-6 pt-4 border-t border-slate-100 text-xs gap-4 text-slate-500">
                     <div className="w-full sm:w-3/5">
@@ -377,6 +400,17 @@ const EstimateView: React.FC = () => {
                 </footer>
             </div>
 
+            <div className="no-print flex flex-wrap justify-center gap-2">
+                <Link className={light} to="/admin/estimates">View Estimates</Link>
+                {quote&&['Draft','Generated','Expired'].includes(estimate.status)&&<Link className={light} to={'/estimate-form?edit='+id}>Edit estimate</Link>}
+                {estimate.converted_receipt_id&&<Link className={btn} to={'/receipt/'+estimate.converted_receipt_id}>View receipt</Link>}
+                {quote&&estimate.status==='Generated'&&(actingAsClient?<p>Switch back to your own account to convert.</p>:quote.options.filter(o=>o.total!==null).map(o=><button className={btn} key={o.labId} onClick={()=>compare(o)}>Convert to receipt · {o.lab}</button>))}
+            </div>
+            {review&&<Modal title="Review prices before conversion" close={()=>setReview(undefined)}>
+                {review.original.items.map((i,n)=><p key={n}>{i?.name} · Quoted {money(i!.mrp)} · Current {review.latest.items[n]?money(review.latest.items[n]!.mrp):'Unavailable'}</p>)}
+                <button className={btn} onClick={()=>convert(review.original)}>Use quote · {money(review.original.total!)}</button>
+                {review.latest.total!==null&&<button className={light} onClick={()=>convert(review.latest)}>Use current · {money(review.latest.total)}</button>}
+            </Modal>}
             {/* Action Buttons */}
             <div className="action-buttons text-center my-6 no-print flex flex-wrap justify-center gap-3 px-4">
                 <button onClick={() => window.print()} className="px-5 py-3 cursor-pointer text-white bg-blue-600 rounded-xl hover:bg-blue-700 transition-all flex items-center gap-2 shadow-sm font-bold text-xs uppercase tracking-wider">

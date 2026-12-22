@@ -59,6 +59,8 @@ if (process.env.NODE_ENV !== 'production' || process.env.CORS_ORIGIN) {
     }));
 }
 
+// Excel imports can span several thousand technical test records.
+app.post('/api/test-information', express.json({ limit: '5mb' }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 

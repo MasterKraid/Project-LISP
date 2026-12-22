@@ -1,6 +1,7 @@
 // Fix: Create types.ts to define all data structures used in the application.
 // This resolves numerous 'is not a module' and type definition errors across the project.
 export interface User {
+    material_access?: number;
     id: number;
     username: string;
     alias?: string;
@@ -191,6 +192,7 @@ export interface Receipt {
 }
 
 export interface Estimate {
+    status: string;
     id: number;
     customer_id: number;
     branch_id: number;

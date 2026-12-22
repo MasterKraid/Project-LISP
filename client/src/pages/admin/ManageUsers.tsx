@@ -33,6 +33,7 @@ const ManageUsers: React.FC = () => {
     const [branchId, setBranchId] = useState('');
     const [role, setRole] = useState('GENERAL_EMPLOYEE');
     const [assignedLists, setAssignedLists] = useState<Set<number>>(new Set());
+    const [material,setMaterial]=useState(false);
     const [masterDataEntry, setMasterDataEntry] = useState(false);
 
     // Search state
@@ -93,9 +94,9 @@ const ManageUsers: React.FC = () => {
             return;
         }
         try {
-            await apiService.createUser({ username, alias, password: password, branchId: parseInt(branchId), role: role as any, assigned_list_ids: Array.from(assignedLists), master_data_entry: masterDataEntry ? 1 : 0 });
+            await apiService.createUser({ username, alias, password: password, branchId: parseInt(branchId), role: role as any, assigned_list_ids: Array.from(assignedLists), material_access: material, master_data_entry: masterDataEntry ? 1 : 0 });
             // Reset form
-            setUsername(''); setAlias(''); setPassword(''); setBranchId(''); setRole('GENERAL_EMPLOYEE'); setAssignedLists(new Set()); setMasterDataEntry(false);
+            setUsername(''); setAlias(''); setPassword(''); setBranchId(''); setRole('GENERAL_EMPLOYEE'); setAssignedLists(new Set()); setMasterDataEntry(false); setMaterial(false);
             fetchData();
         } catch (error) {
             alert(`Error creating user: ${error}`);
@@ -294,6 +295,7 @@ const ManageUsers: React.FC = () => {
                                     value={role}
                                     onChange={val => setRole(val as string)}
                                 />
+                                {role === 'CLIENT' && <label className="flex gap-2 items-center text-xs font-bold"><input type="checkbox" checked={material} onChange={e=>setMaterial(e.target.checked)}/>Allow Material Ordering</label>}
                                 {role === 'GENERAL_EMPLOYEE' && (
                                     <div className="flex items-center gap-2 mt-2 ml-1">
                                         <input

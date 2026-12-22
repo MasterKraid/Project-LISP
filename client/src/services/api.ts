@@ -13,7 +13,7 @@ export async function sha256(message: string): Promise<string> {
 }
 
 // Helper for all API calls to the backend
-async function apiFetch(url: string, options: RequestInit = {}) {
+export async function apiFetch(url: string, options: RequestInit = {}) {
   // Default headers, can be overridden
   options.headers = {
     'Content-Type': 'application/json',
@@ -111,12 +111,8 @@ export const apiService = {
     });
   },
 
-  createEstimate: (payload: any, user: User, branch: Branch): Promise<Estimate> => {
-    return apiFetch('/estimates', {
-      method: 'POST',
-      body: JSON.stringify({ payload, context: { user, branch } }),
-    });
-  },
+  createEstimate: (quote: unknown): Promise<{id:number}> =>
+    apiFetch('/estimates',{ method:'POST', body:JSON.stringify(quote) }),
 
   // --- Data Viewing ---
   getReceiptById: (id: number): Promise<{ receipt: Receipt; customer: Customer; items: any[]; branch: Branch }> => apiFetch(`/receipts/${id}`),

@@ -1,3 +1,5 @@
+import Materials from './pages/Materials';
+import TestInfo from './pages/admin/TestInfo';
 import React, { useEffect } from 'react';
 import { HashRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
@@ -6,7 +8,7 @@ import LoginPage from './pages/LoginPage';
 import UserDashboard from './pages/UserDashboard';
 import AdminDashboard from './pages/AdminDashboard';
 import ReceiptForm from './pages/ReceiptForm';
-import EstimateForm from './pages/EstimateForm';
+import EstimateForm,{EstimateLedger} from './pages/EstimateForm';
 import ReceiptView from './pages/ReceiptView';
 import EstimateView from './pages/EstimateView';
 import ManageUsers from './pages/admin/ManageUsers';
@@ -15,7 +17,7 @@ import ManageLabs from './pages/admin/ManageLabs';
 import SystemStatus from './pages/admin/SystemStatus';
 import ManageWallets from './pages/admin/ManageWallets';
 import ViewDirectory from './pages/admin/ViewDirectory';
-import ViewDocuments from './pages/admin/ViewDocuments';
+
 import EditUser from './pages/admin/EditUser';
 import EditCustomer from './pages/admin/EditCustomer';
 import TransactionHistoryPage from './pages/TransactionHistoryPage';
@@ -89,10 +91,12 @@ const AppRoutes: React.FC = () => {
       <Route path="/admin-dashboard" element={<AdminRoute><AdminDashboard /></AdminRoute>} />
 
       <Route path="/receipt-form" element={<ProtectedRoute roles={['ADMIN', 'GENERAL_EMPLOYEE', 'CLIENT']}><ReceiptForm /></ProtectedRoute>} />
-      <Route path="/estimate-form" element={<ProtectedRoute roles={['ADMIN', 'GENERAL_EMPLOYEE']}><EstimateForm /></ProtectedRoute>} />
+      <Route path="/materials" element={<ProtectedRoute roles={['ADMIN','CLIENT']}>{user?.role==='CLIENT'&&!user.material_access?<Navigate to="/dashboard" replace/>:<Materials />}</ProtectedRoute>} />
+      <Route path="/admin/test-information" element={<AdminRoute><TestInfo /></AdminRoute>} />
+      <Route path="/estimate-form" element={<AdminRoute><EstimateForm /></AdminRoute>} />
 
       <Route path="/receipt/:id" element={<ProtectedRoute><ReceiptView /></ProtectedRoute>} />
-      <Route path="/estimate/:id" element={<ProtectedRoute roles={['ADMIN', 'GENERAL_EMPLOYEE']}><EstimateView /></ProtectedRoute>} />
+      <Route path="/estimate/:id" element={<AdminRoute><EstimateView /></AdminRoute>} />
 
       <Route path="/transactions" element={<ProtectedRoute roles={['CLIENT']}><TransactionHistoryPage /></ProtectedRoute>} />
       <Route path="/reports" element={<Navigate to="/customers" />} />
@@ -116,7 +120,7 @@ const AppRoutes: React.FC = () => {
       <Route path="/admin/receipts" element={<Navigate to="/admin/directory" replace />} />
       <Route path="/admin/receipts/edit/:id" element={<AdminRoute><ReceiptForm /></AdminRoute>} />
       <Route path="/admin/receipt-report" element={<AdminRoute><ReceiptReport /></AdminRoute>} />
-      <Route path="/admin/estimates" element={<AdminRoute><ViewDocuments docType="estimate" /></AdminRoute>} />
+      <Route path="/admin/estimates" element={<AdminRoute><EstimateLedger /></AdminRoute>} />
       <Route path="/admin/reports" element={<AdminRoute><ManageReports /></AdminRoute>} />
 
       <Route path="*" element={<Navigate to="/" />} />

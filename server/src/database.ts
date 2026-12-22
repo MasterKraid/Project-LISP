@@ -1,3 +1,4 @@
+import { migrateOperations } from './operationsSchema';
 import Database from 'better-sqlite3';
 import bcrypt from 'bcryptjs';
 import path from 'path';
@@ -492,6 +493,7 @@ const schema = `
 
 export function initDb() {
     db.exec(schema);
+    migrateOperations(db);
 
     // Alter table to add alarm_done column if not present
     try {
@@ -553,7 +555,7 @@ export function initDb() {
                   AND UPPER(TRIM(p.name)) = UPPER(TRIM(receipt_items.package_name))
                 LIMIT 1
             )
-            WHERE (b2b_price IS NULL OR b2b_price = 0)
+            WHERE custom_code IS NULL AND (b2b_price IS NULL OR b2b_price = 0)
               AND EXISTS (
                   SELECT 1 FROM packages p 
                   WHERE p.package_list_id = receipt_items.package_list_id 

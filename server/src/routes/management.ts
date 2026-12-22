@@ -14,7 +14,7 @@ const router = Router();
 
 router.get('/users', isAdmin, (req, res) => {
     try {
-        const users = db.prepare('SELECT id, username, alias, branchId, role, master_data_entry FROM users').all() as any[];
+        const users = db.prepare('SELECT id, username, alias, branchId, role, material_access, master_data_entry FROM users').all() as any[];
         const accesses = db.prepare('SELECT user_id, package_list_id FROM user_package_list_access').all() as any[];
         const accessMap: { [key: number]: number[] } = {};
         accesses.forEach((a: any) => {
@@ -833,9 +833,9 @@ router.get('/receipts', isAuthenticated, (req, res) => {
             // Resolve Associated Lab Info dynamically using 3-step prioritized query (prioritizing active labs)
             let labInfo = db.prepare(`
                 SELECT DISTINCT l.id as lab_id, l.name as lab_name
-                FROM labs l
-                JOIN lab_package_lists lpl ON l.id = lpl.lab_id
-                JOIN receipt_items ri ON lpl.package_list_id = ri.package_list_id
+                FROM receipt_items ri
+                LEFT JOIN lab_package_lists lpl ON ri.selected_lab_id IS NULL AND lpl.package_list_id = ri.package_list_id
+                JOIN labs l ON l.id = COALESCE(ri.selected_lab_id,lpl.lab_id)
                 WHERE ri.receipt_id = ? AND ri.package_list_id IS NOT NULL
                 ORDER BY l.is_deleted ASC, l.id DESC
                 LIMIT 1
@@ -870,7 +870,7 @@ router.get('/receipts', isAuthenticated, (req, res) => {
                 `).get(r.id) as { lab_id: number; lab_name: string } | undefined;
             }
 
-            const receiptItems = db.prepare('SELECT ri.id, ri.package_name, ri.mrp, ri.discount_percentage, ri.package_list_id, ri.mother_cost FROM receipt_items ri WHERE ri.receipt_id = ?').all(r.id) as any[];
+            const receiptItems = db.prepare('SELECT ri.id, ri.package_name, ri.mrp, ri.discount_percentage, ri.package_list_id, ri.b2b_price, ri.custom_code AS code_name, ri.mother_cost FROM receipt_items ri WHERE ri.receipt_id = ?').all(r.id) as any[];
             const testNames = receiptItems.map(i => i.package_name).join(', ');
 
             return {
@@ -902,31 +902,12 @@ router.get('/receipts', isAuthenticated, (req, res) => {
     } catch (e: any) { res.status(500).json({ message: e.message }); }
 });
 
-router.get('/admin/estimates', isAdmin, (req, res) => {
-    try {
-        const estimates = db.prepare(`
-            SELECT e.id, e.created_at, c.name as customer_name, c.id as customer_id, c.prefix, e.amount_after_discount, u.alias as user_alias, u.username as username
-            FROM estimates e JOIN customers c ON e.customer_id = c.id JOIN users u ON e.created_by_user_id = u.id ORDER BY e.id DESC
-        `).all() as any[];
-        const formatted: Document[] = estimates.map(e => ({
-            id: e.id,
-            display_doc_id: `EST-${String(e.id).padStart(6, '0')}`,
-            display_date: `${e.created_at.split(' | ')[0]} ${e.created_at.split(' | ')[1]}`,
-            customer_name: `${e.prefix || ''} ${e.customer_name}`,
-            display_customer_id: `CUST-${String(e.customer_id).padStart(10, '0')}`,
-            display_amount: `₹${e.amount_after_discount.toFixed(2)}`,
-            created_by_user: e.user_alias || e.username
-        }));
-        res.json(formatted);
-    } catch (e: any) { res.status(500).json({ message: e.message }); }
-});
-
 // --- ADMIN C-UD (CREATE, UPDATE, DELETE) ROUTES ---
 
 // Users Management
 router.get('/users/:id', isAdmin, (req, res) => {
     try {
-        const user = db.prepare('SELECT id, username, alias, branchId, role, master_data_entry, wallet_balance, allow_negative_balance, negative_balance_allowed_until, creation_blocked, creation_unblocked_until, report_blocked, report_unblocked_until FROM users WHERE id = ?').get(req.params.id) as User;
+        const user = db.prepare('SELECT id, username, alias, branchId, role, material_access, master_data_entry, wallet_balance, allow_negative_balance, negative_balance_allowed_until, creation_blocked, creation_unblocked_until, report_blocked, report_unblocked_until FROM users WHERE id = ?').get(req.params.id) as User;
         if (user) {
             user.assigned_list_ids = db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(req.params.id).map((r: any) => r.package_list_id);
         }
@@ -935,11 +916,11 @@ router.get('/users/:id', isAdmin, (req, res) => {
 });
 
 router.post('/users', isAdmin, (req, res) => {
-    const { username, alias, password, password_hash, branchId, role, assigned_list_ids, master_data_entry } = req.body;
+    const { username, alias, password, password_hash, branchId, role, assigned_list_ids, master_data_entry, material_access } = req.body;
     const plainPassword = password || password_hash;
     const passwordHashed = bcrypt.hashSync(plainPassword, 10);
     const transaction = db.transaction(() => {
-        const result = db.prepare('INSERT INTO users (username, alias, password_hash, branchId, role, master_data_entry) VALUES (?, ?, ?, ?, ?, ?)').run(username, alias, passwordHashed, branchId, role, master_data_entry ? 1 : 0);
+        const result = db.prepare('INSERT INTO users (username, alias, password_hash, branchId, role, material_access, master_data_entry) VALUES (?, ?, ?, ?, ?, ?, ?)').run(username, alias, passwordHashed, branchId, role, role === "CLIENT" && material_access ? 1 : 0, master_data_entry ? 1 : 0);
         const userId = result.lastInsertRowid;
         const insertAccess = db.prepare('INSERT INTO user_package_list_access (user_id, package_list_id) VALUES (?, ?)');
         (assigned_list_ids || []).forEach((listId: number) => insertAccess.run(userId, listId));
@@ -951,14 +932,14 @@ router.post('/users', isAdmin, (req, res) => {
 });
 
 router.put('/users/:id', isAdmin, (req, res) => {
-    const { username, alias, password, password_hash, branchId, role, assigned_list_ids, master_data_entry } = req.body;
+    const { username, alias, password, password_hash, branchId, role, assigned_list_ids, master_data_entry, material_access } = req.body;
     const plainPassword = password || password_hash;
     const transaction = db.transaction(() => {
         if (plainPassword) {
             const passwordHashed = bcrypt.hashSync(plainPassword, 10);
-            db.prepare('UPDATE users SET username=?, alias=?, password_hash=?, branchId=?, role=?, master_data_entry=? WHERE id=?').run(username, alias, passwordHashed, branchId, role, master_data_entry ? 1 : 0, req.params.id);
+            db.prepare('UPDATE users SET username=?, alias=?, password_hash=?, branchId=?, role=?, material_access=?, master_data_entry=? WHERE id=?').run(username, alias, passwordHashed, branchId, role, role === "CLIENT" && material_access ? 1 : 0, master_data_entry ? 1 : 0, req.params.id);
         } else {
-            db.prepare('UPDATE users SET username=?, alias=?, branchId=?, role=?, master_data_entry=? WHERE id=?').run(username, alias, branchId, role, master_data_entry ? 1 : 0, req.params.id);
+            db.prepare('UPDATE users SET username=?, alias=?, branchId=?, role=?, material_access=?, master_data_entry=? WHERE id=?').run(username, alias, branchId, role, role === "CLIENT" && material_access ? 1 : 0, master_data_entry ? 1 : 0, req.params.id);
         }
         db.prepare('DELETE FROM user_package_list_access WHERE user_id = ?').run(req.params.id);
         const insertAccess = db.prepare('INSERT INTO user_package_list_access (user_id, package_list_id) VALUES (?, ?)');
@@ -2088,7 +2069,7 @@ router.get('/admin/bi-metrics', isAdmin, (req, res) => {
             JOIN receipt_items ri ON r.id = ri.receipt_id
             LEFT JOIN package_lists pl ON ri.package_list_id = pl.id
             LEFT JOIN lab_package_lists lpl ON pl.id = lpl.package_list_id
-            LEFT JOIN labs l ON lpl.lab_id = l.id
+            LEFT JOIN labs l ON COALESCE(ri.selected_lab_id,lpl.lab_id) = l.id
         `).all() as { receipt_id: number; list_name?: string; lab_name?: string }[];
 
         const countedReceiptsPerLab = new Map<string, Set<number>>();
@@ -2384,8 +2365,8 @@ router.get('/admin/directory', isAuthenticated, (req, res) => {
             const labRows = db.prepare(`
                 SELECT ri.receipt_id, l.name as lab_name
                 FROM receipt_items ri
-                JOIN lab_package_lists lpl ON lpl.package_list_id = ri.package_list_id
-                JOIN labs l ON l.id = lpl.lab_id
+                LEFT JOIN lab_package_lists lpl ON ri.selected_lab_id IS NULL AND lpl.package_list_id = ri.package_list_id
+                JOIN labs l ON l.id = COALESCE(ri.selected_lab_id,lpl.lab_id)
                 WHERE ri.receipt_id IN (${receiptIds.map(() => '?').join(',')})
                   AND ri.package_list_id IS NOT NULL
                 ORDER BY l.is_deleted ASC, l.id DESC

@@ -37,6 +37,7 @@ export interface ComparisonPrice {
 }
 
 export interface User {
+    material_access?: number;
     id: number;
     username: string;
     alias?: string;

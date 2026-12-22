@@ -161,6 +161,7 @@ const EditUser: React.FC = () => {
                                         value={user.role}
                                         onChange={val => setUser({ ...user, role: val })}
                                     />
+                                    {user.role === 'CLIENT' && <label className="flex gap-2 items-center text-xs font-bold"><input type="checkbox" checked={!!user.material_access} onChange={e=>setUser({...user,material_access:Number(e.target.checked)})}/>Allow Material Ordering</label>}
                                     {user.role === 'GENERAL_EMPLOYEE' && (
                                         <div className="flex items-center gap-2 mt-2 ml-1">
                                             <input

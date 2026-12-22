@@ -1,6 +1,7 @@
 import { db as defaultDb } from '../database';
 
 export interface ItemToResolve {
+    custom_code?: string;
     package_name: string;
     package_list_id?: number | null;
     b2b_price?: number;
@@ -16,7 +17,7 @@ export interface ReceiptContext {
 
 // Prepared statements for production database singleton
 const getReceiptStmt = defaultDb.prepare('SELECT id, b2b_cost, total_mrp, amount_final, mother_b2b_cost FROM receipts WHERE id = ?');
-const getItemsStmt = defaultDb.prepare('SELECT id, package_name, package_list_id, b2b_price, mrp, mother_cost FROM receipt_items WHERE receipt_id = ?');
+const getItemsStmt = defaultDb.prepare('SELECT * FROM receipt_items WHERE receipt_id = ?');
 const getParentListStmt = defaultDb.prepare('SELECT parent_package_list_id FROM package_lists WHERE id = ?');
 
 const getAliasStmt = defaultDb.prepare(`
@@ -350,12 +351,12 @@ export function getReceiptMotherB2BCost(receiptId: number, customDb?: any): numb
         }
 
         const items = (customDb ?
-            targetDb.prepare('SELECT id, package_name, package_list_id, b2b_price, mrp, mother_cost FROM receipt_items WHERE receipt_id = ?').all(receiptId) :
+            targetDb.prepare('SELECT * FROM receipt_items WHERE receipt_id = ?').all(receiptId) :
             getItemsStmt.all(receiptId)) as (ItemToResolve & { mother_cost?: number })[];
 
         let total = 0;
         for (const it of items) {
-            if (typeof it.mother_cost === 'number' && it.mother_cost > 0) {
+            if (typeof it.mother_cost === 'number' && (it.custom_code || it.mother_cost > 0)) {
                 total += it.mother_cost;
             } else {
                 const res = resolveItemMotherCost(it, receipt, targetDb);
