@@ -1,3 +1,4 @@
+import { categories } from '../components/reportCategories';
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { apiService } from '../services/api';
@@ -213,6 +214,40 @@ const CopyableBadge: React.FC<{
   );
 };
 
+const reportColors = {
+  indigo: {
+    card: 'bg-indigo-50 border-indigo-300 text-indigo-800 shadow-md shadow-indigo-200/70',
+    icon: 'bg-indigo-100 text-indigo-700',
+  },
+  amber: {
+    card: 'bg-amber-50 border-amber-300 text-amber-800 shadow-md shadow-amber-200/70',
+    icon: 'bg-amber-100 text-amber-700',
+  },
+  emerald: {
+    card: 'bg-emerald-50 border-emerald-300 text-emerald-800 shadow-md shadow-emerald-200/70',
+    icon: 'bg-emerald-100 text-emerald-700',
+  },
+  slate: {
+    card: 'bg-sky-50 border-sky-300 text-sky-800 shadow-md shadow-sky-200/70',
+    icon: 'bg-sky-100 text-sky-700',
+  },
+};
+
+function ReportPreview({ report }: { report: LabReport }) {
+  return (
+    <a
+      href={`/api/reports/${report.id}/download?inline=true`}
+      target="_blank"
+      rel="noopener noreferrer"
+      title="View PDF"
+      aria-label={`View ${report.category || 'report'} PDF in a new tab`}
+      className="inline-flex items-center justify-center w-8 h-8 shrink-0 rounded-lg border border-sky-200 bg-sky-50 text-sky-700 hover:bg-sky-600 hover:text-white text-xs"
+    >
+      <i className="fa-solid fa-eye" />
+    </a>
+  );
+}
+
 const DataEntryPortal: React.FC = () => {
   const { user } = useAuth();
 
@@ -421,13 +456,6 @@ const DataEntryPortal: React.FC = () => {
     if (!selectedReceipt) return [];
     return reports.filter(r => r.customer_id === selectedReceipt.customer_id);
   }, [reports, selectedReceipt]);
-
-  const categories: { id: 'With Header' | 'Without Header' | 'Bill' | 'Others'; label: string; icon: string }[] = [
-    { id: 'With Header', label: 'Report With Header', icon: 'fa-file-lines' },
-    { id: 'Without Header', label: 'Report Without Header', icon: 'fa-file' },
-    { id: 'Bill', label: 'Final Bill / Invoice', icon: 'fa-file-invoice-dollar' },
-    { id: 'Others', label: 'Others / Ancillary', icon: 'fa-paperclip' }
-  ];
 
   const handleDrop = (e: React.DragEvent, cat: 'With Header' | 'Without Header' | 'Bill' | 'Others') => {
     e.preventDefault();
@@ -1051,51 +1079,48 @@ const DataEntryPortal: React.FC = () => {
 
             {/* DEW-1: Embedded Report Upload Sub-Modal Overlay */}
             {showUploadOverlay && (
-              <div className="absolute inset-0 bg-slate-950/95 backdrop-blur-xl z-40 rounded-3xl p-6 overflow-y-auto flex flex-col justify-between animate-in fade-in zoom-in-95 duration-200 border border-slate-800 shadow-2xl">
+              <div className="absolute inset-0 bg-white z-40 rounded-3xl p-3 sm:p-6 overflow-y-auto flex flex-col justify-between animate-in fade-in zoom-in-95 duration-200 border border-gray-200 shadow-2xl">
                 <div className="space-y-5">
                   {/* Sub-modal Header */}
-                  <div className="flex justify-between items-center pb-4 border-b border-slate-800">
-                    <div className="flex items-center gap-3">
+                  <div className="flex justify-between items-center gap-2 p-3 bg-indigo-50 border border-indigo-100 rounded-2xl">
+                    <div className="min-w-0 flex items-center gap-3">
                       <button
                         type="button"
                         onClick={() => setShowUploadOverlay(false)}
-                        className="w-8 h-8 rounded-lg border border-slate-700 bg-slate-900 hover:bg-slate-800 text-slate-300 flex items-center justify-center transition-all shrink-0 active:scale-95"
+                        className="w-8 h-8 rounded-lg border border-gray-200 bg-white hover:bg-indigo-50 text-slate-600 flex items-center justify-center transition-all shrink-0 active:scale-95"
                         title="Back to Patient Credentials"
                       >
                         <i className="fa-solid fa-arrow-left text-xs"></i>
                       </button>
-                      <div>
-                        <div className="text-[10px] font-black text-indigo-400 uppercase tracking-widest">
-                          Single-Page Upload Hub
-                        </div>
-                        <h4 className="text-base font-black text-white leading-none">
-                          Upload Lab Reports • <span className="font-mono text-indigo-300">{selectedReceipt.display_doc_id}</span>
-                        </h4>
+                      <div className="min-w-0">
+                        <h4 className="font-bold text-gray-800 uppercase"><i className="fa-solid fa-cloud-arrow-up text-indigo-600 mr-2" />Upload Reports</h4>
+                        <p className="text-sm font-bold text-indigo-900 truncate">{selectedReceipt.customer_name}</p>
+                        <p className="text-xs font-mono text-indigo-600">{selectedReceipt.display_doc_id}</p>
                       </div>
                     </div>
                     <button
                       type="button"
                       onClick={() => setShowUploadOverlay(false)}
-                      className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center transition-all shrink-0 active:scale-90 border border-slate-700"
+                      className="w-8 h-8 rounded-full bg-slate-50 hover:bg-indigo-50 text-slate-600 flex items-center justify-center transition-all shrink-0 active:scale-90 border border-gray-200"
                     >
                       <i className="fa-solid fa-xmark"></i>
                     </button>
                   </div>
 
                   {uploadSuccessMsg && (
-                    <div className="p-3 bg-emerald-950/60 border border-emerald-500/40 rounded-xl text-emerald-300 font-bold text-xs flex items-center gap-2 animate-in fade-in">
-                      <i className="fa-solid fa-circle-check text-emerald-400"></i>
+                    <div className="p-3 bg-emerald-50 border border-emerald-200 rounded-xl text-emerald-700 font-bold text-xs flex items-center gap-2 animate-in fade-in">
+                      <i className="fa-solid fa-circle-check text-emerald-600"></i>
                       {uploadSuccessMsg}
                     </div>
                   )}
 
                   {/* Existing Reports Directory for this Patient */}
                   <div>
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider block mb-2 pl-1">
-                      Uploaded Reports Directory ({patientReports.length})
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-2 pl-1">
+                      Uploaded reports ({patientReports.length})
                     </label>
                     {patientReports.length === 0 ? (
-                      <div className="p-4 bg-slate-900/60 border border-dashed border-slate-800 rounded-2xl text-center text-slate-400 text-xs font-semibold">
+                      <div className="p-4 bg-slate-50 border border-dashed border-gray-200 rounded-2xl text-center text-slate-500 text-xs font-semibold">
                         No reports have been uploaded yet for this patient.
                       </div>
                     ) : (
@@ -1103,24 +1128,25 @@ const DataEntryPortal: React.FC = () => {
                         {patientReports.map((rep) => (
                           <div
                             key={rep.id}
-                            className="p-2.5 bg-slate-900/80 border border-slate-700/80 rounded-xl flex items-center justify-between gap-2 shadow-sm"
+                            className="p-2.5 bg-white border border-gray-200 rounded-xl flex items-center justify-between gap-2 shadow-sm"
                           >
                             <div className="min-w-0 flex-1">
-                              <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                              <span className="text-[9px] font-black uppercase tracking-wider px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
                                 {rep.category || 'Report'}
                               </span>
-                              <div className="text-xs font-bold text-slate-200 truncate mt-1" title={rep.file_path}>
+                              <div className="text-xs font-bold text-gray-800 truncate mt-1" title={rep.file_path}>
                                 {rep.file_path.split('/').pop()}
                               </div>
-                              <div className="text-[9px] text-slate-400 font-mono">
+                              <div className="text-[9px] text-slate-500 font-mono">
                                 {rep.uploaded_at?.split(' | ')[0] || ''}
                               </div>
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
+                              <ReportPreview report={rep} />
                               <button
                                 type="button"
                                 onClick={() => handleDownloadReport(rep)}
-                                className="p-1.5 bg-slate-800 hover:bg-slate-700 text-indigo-400 rounded-lg border border-slate-700 text-xs shadow-xs"
+                                className="p-1.5 bg-slate-50 hover:bg-indigo-50 text-indigo-600 rounded-lg border border-gray-200 text-xs shadow-xs"
                                 title="Download PDF"
                               >
                                 <i className="fa-solid fa-download"></i>
@@ -1129,7 +1155,7 @@ const DataEntryPortal: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteReport(rep.id)}
-                                  className="p-1.5 bg-slate-800 hover:bg-red-950 text-red-400 rounded-lg border border-slate-700 text-xs shadow-xs"
+                                  className="p-1.5 bg-slate-50 hover:bg-red-50 text-red-500 rounded-lg border border-gray-200 text-xs shadow-xs"
                                   title="Delete Report"
                                 >
                                   <i className="fa-solid fa-trash-can"></i>
@@ -1144,12 +1170,13 @@ const DataEntryPortal: React.FC = () => {
 
                   {/* 4 Category Dropzones Panel */}
                   <div>
-                    <label className="text-[10px] font-black text-slate-400 uppercase tracking-wider block mb-2 pl-1">
-                      Drag and Drop PDF into Category Dropzones
+                    <label className="text-[10px] font-black text-slate-500 uppercase tracking-wider block mb-2 pl-1">
+                      Click or drag a PDF into a category
                     </label>
                     <div className="grid grid-cols-2 gap-3">
                       {categories.map((cat) => {
                         const existing = patientReports.find(r => r.category === cat.id || (!r.category && cat.id === 'Others'));
+                        const colors = reportColors[cat.color];
                         const stagedFile = categoryFiles[cat.id];
                         const isStaged = stagedFile !== null;
 
@@ -1157,25 +1184,26 @@ const DataEntryPortal: React.FC = () => {
                           return (
                             <div
                               key={cat.id}
-                              className="flex flex-col items-center justify-between p-3 border border-emerald-500/50 bg-emerald-950/40 rounded-2xl text-center h-32 relative select-none"
+                              className={`flex flex-col items-center justify-between p-2 sm:p-3 border rounded-2xl text-center min-h-40 min-w-0 select-none ${colors.card}`}
                             >
-                              <div className="w-8 h-8 rounded-full bg-emerald-500/20 text-emerald-400 flex items-center justify-center shrink-0">
+                              <div className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${colors.icon}`}>
                                 <i className="fa-solid fa-circle-check text-sm"></i>
                               </div>
                               <div>
-                                <div className="text-[11px] font-black text-emerald-200 leading-tight">{cat.label}</div>
-                                <span className="text-[9px] font-black bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full uppercase tracking-wider inline-block mt-0.5">
+                                <div className="text-[11px] font-black leading-tight">{cat.label}</div>
+                                <span className="text-[9px] font-black bg-white/80 border border-current px-2 py-0.5 rounded-full uppercase tracking-wider inline-block mt-0.5">
                                   Uploaded
                                 </span>
                               </div>
-                              <div className="w-full flex items-center justify-between gap-1 bg-slate-900/90 px-2 py-0.5 rounded border border-emerald-500/40 shadow-xs">
-                                <span className="text-[8px] font-mono text-slate-300 truncate text-left">
+                              <div className="w-full flex items-center justify-between gap-1 bg-white px-2 py-0.5 rounded border border-white shadow-xs">
+                                <span className="text-[10px] font-mono text-slate-600 truncate text-left">
                                   {existing.file_path.split('/').pop()}
                                 </span>
+                                <ReportPreview report={existing} />
                                 <button
                                   type="button"
                                   onClick={() => handleDownloadReport(existing)}
-                                  className="text-emerald-400 hover:text-emerald-300 text-[10px]"
+                                  className="shrink-0 w-8 h-8 hover:bg-gray-100 rounded-lg text-xs"
                                   title="Download"
                                 >
                                   <i className="fa-solid fa-download"></i>
@@ -1186,8 +1214,8 @@ const DataEntryPortal: React.FC = () => {
                         }
 
                         const borderStyle = isStaged 
-                          ? 'border-indigo-500 bg-indigo-950/50 ring-2 ring-indigo-500/50 shadow-inner' 
-                          : 'border-slate-700/80 hover:border-indigo-500/80 bg-slate-900/40 hover:bg-slate-900/70';
+                          ? 'border-indigo-500 bg-indigo-50 ring-2 ring-indigo-200'
+                          : 'border-gray-200 hover:border-indigo-400 hover:bg-indigo-50/40 bg-white';
 
                         return (
                           <div
@@ -1195,10 +1223,10 @@ const DataEntryPortal: React.FC = () => {
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={(e) => handleDrop(e, cat.id)}
                             onClick={() => handleDropzoneClick(cat.id)}
-                            className={`flex flex-col items-center justify-center p-3 border-2 border-dashed rounded-2xl cursor-pointer transition-all text-center space-y-1 h-32 relative ${borderStyle}`}
+                            className={`flex flex-col items-center justify-center p-3 border-2 border-dashed rounded-2xl cursor-pointer transition-all text-center space-y-1 min-h-40 relative min-w-0 ${borderStyle}`}
                           >
                             <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                              isStaged ? 'bg-indigo-600 text-white shadow-sm' : 'bg-slate-800 text-slate-400'
+                              isStaged ? 'bg-indigo-600 text-white shadow-sm' : colors.icon
                             }`}>
                               {isStaged ? (
                                 <i className="fa-solid fa-check text-xs"></i>
@@ -1206,12 +1234,12 @@ const DataEntryPortal: React.FC = () => {
                                 <i className={`fa-solid ${cat.icon} text-xs`}></i>
                               )}
                             </div>
-                            <div className="text-[10.5px] font-bold text-slate-200 leading-tight">
+                            <div className="text-xs font-bold text-gray-800 leading-tight">
                               {cat.label}
                             </div>
                             {isStaged ? (
-                              <div className="w-full flex items-center justify-between gap-1 bg-slate-900/90 px-2 py-0.5 rounded border border-indigo-500/40">
-                                <span className="text-[8px] font-mono text-indigo-300 truncate text-left font-bold">
+                              <div className="w-full flex items-center justify-between gap-1 bg-white px-2 py-0.5 rounded border border-indigo-500/40">
+                                <span className="text-[10px] font-mono text-indigo-700 truncate text-left font-bold">
                                   {stagedFile.name}
                                 </span>
                                 <button
@@ -1220,15 +1248,15 @@ const DataEntryPortal: React.FC = () => {
                                     e.stopPropagation();
                                     setCategoryFiles(prev => ({ ...prev, [cat.id]: null }));
                                   }}
-                                  className="text-red-400 hover:text-red-300 text-[10px]"
+                                  className="text-red-500 hover:text-red-300 text-[10px]"
                                   title="Remove"
                                 >
                                   <i className="fa-solid fa-xmark"></i>
                                 </button>
                               </div>
                             ) : (
-                              <span className="text-[8.5px] text-slate-400 font-medium">
-                                Drag PDF or click
+                              <span className="text-[10px] text-slate-500 font-medium">
+                                {cat.desc}
                               </span>
                             )}
                           </div>
@@ -1239,11 +1267,11 @@ const DataEntryPortal: React.FC = () => {
                 </div>
 
                 {/* Sub-modal Footer */}
-                <div className="pt-4 border-t border-slate-800 flex justify-between items-center gap-3 mt-4">
+                <div className="pt-4 border-t border-gray-200 flex flex-col-reverse sm:flex-row justify-between items-center gap-3 mt-4">
                   <button
                     type="button"
                     onClick={() => setShowUploadOverlay(false)}
-                    className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-xs uppercase tracking-wider transition-all border border-slate-700"
+                    className="px-4 py-2.5 bg-slate-50 hover:bg-indigo-50 text-gray-800 font-bold rounded-xl text-xs uppercase tracking-wider transition-all border border-gray-200"
                   >
                     Back to Patient Details
                   </button>
@@ -1252,7 +1280,7 @@ const DataEntryPortal: React.FC = () => {
                     type="button"
                     disabled={uploading || Object.values(categoryFiles).every(f => f === null)}
                     onClick={handleUploadReports}
-                    className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs uppercase tracking-wider transition-all shadow-md shadow-indigo-950 flex items-center gap-2"
+                    className="w-full sm:w-auto justify-center px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold rounded-xl text-xs uppercase tracking-wider transition-all shadow-md shadow-indigo-100 flex items-center gap-2"
                   >
                     {uploading ? (
                       <>
@@ -1262,7 +1290,7 @@ const DataEntryPortal: React.FC = () => {
                     ) : (
                       <>
                         <i className="fa-solid fa-cloud-arrow-up"></i>
-                        Upload Staged Files
+                        Confirm &amp; Upload Reports
                       </>
                     )}
                   </button>

@@ -92,13 +92,14 @@ const AdminDashboard: React.FC = () => {
                                 <li><DashboardLink to="/admin/branches" icon={<BranchesIcon />} text="Manage Branches" /></li>
                                 <li><DashboardLink to="/admin/users" icon={<UsersIcon />} text="Manage Users" /></li>
                                 <li><DashboardLink to="/admin/wallet" icon={<WalletIcon />} text="Manage Wallets" /></li>
+                                <li><DashboardLink to="/admin/receipt-report" icon={<i className="fa-solid fa-chart-line"></i>} text="Business Intelligence" /></li>
                                 <li>
                                     <DashboardLink 
-                                        to="/admin/reports" 
-                                        icon={<i className="fa-solid fa-file-medical"></i>} 
+                                        to="/data-entry-portal"
+                                        icon={<i className="fa-solid fa-cloud-arrow-up"></i>}
                                         text={
                                             <span className="flex items-center">
-                                                Manage Reports
+                                                Data Entry Workspace
                                                 {alarms && (alarms.alarmCount > 0 || alarms.warningCount > 0) && (
                                                     <i className="fa-solid fa-circle-exclamation text-red-600 animate-pulse ml-2" title="Pending reports alarms active"></i>
                                                 )}
@@ -106,8 +107,6 @@ const AdminDashboard: React.FC = () => {
                                         } 
                                     />
                                 </li>
-                                <li><DashboardLink to="/admin/receipt-report" icon={<i className="fa-solid fa-chart-line"></i>} text="Business Intelligence" /></li>
-                                <li><DashboardLink to="/data-entry-portal" icon={<i className="fa-solid fa-cloud-arrow-up"></i>} text="Data Entry Workspace" /></li>
                             </ul>
                         </fieldset>
                     </nav>
