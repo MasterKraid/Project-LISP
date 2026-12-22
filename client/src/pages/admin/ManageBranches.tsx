@@ -1,3 +1,4 @@
+import CleanSelect from '../../components/CleanSelect';
 import React, { useState, useEffect } from 'react';
 import PageHeader from '../../components/PageHeader';
 import { apiService } from '../../services/api';
@@ -10,6 +11,15 @@ const ManageBranches: React.FC = () => {
     const [editingBranch, setEditingBranch] = useState<Branch | null>(null);
 
     // New Branch Form State
+    const [source,setSource] = useState<number|null>(null);
+    const locationField = (current: number|null|undefined, change:(value:number|null)=>void, id?:number) => (
+        <div className="space-y-1">
+            <label className="text-[10px] font-bold text-gray-500 uppercase">Stock location</label>
+            <CleanSelect value={current || 0} onChange={v=>change(v || null)}
+                options={[{value:0,label:'Own inventory'}, ...branches.filter(b=>!b.stock_source && b.id!==id)
+                    .map(b=>({value:b.id,label:'Share with '+b.name}))]} />
+        </div>
+    );
     const [newName, setNewName] = useState('');
     const [newAddress, setNewAddress] = useState('');
     const [newPhone, setNewPhone] = useState('');
@@ -43,7 +53,8 @@ const ManageBranches: React.FC = () => {
     const handleAddBranch = async (e: React.FormEvent) => {
         e.preventDefault();
         try {
-            await apiService.createBranch({ name: newName, address: newAddress, phone: newPhone });
+            await apiService.createBranch({ name: newName, address: newAddress, phone: newPhone, stock_source:source });
+            setSource(null);
             setNewName('');
             setNewAddress('');
             setNewPhone('');
@@ -116,6 +127,7 @@ const ManageBranches: React.FC = () => {
                             </div>
                         </div>
 
+                        {locationField(source,setSource)}
                         <button type="submit" className="px-6 py-2 bg-blue-600 text-white font-bold rounded-lg hover:bg-blue-700 transition-all shadow-sm flex items-center gap-2 text-sm w-full sm:w-auto">
                             <i className="fa-solid fa-plus-circle"></i> Create Branch Account
                         </button>
@@ -174,6 +186,7 @@ const ManageBranches: React.FC = () => {
                                                 </td>
                                                 <td className="py-3 px-4">
                                                     <div className="text-xs text-gray-600 font-mono">{branchItem.phone}</div>
+                                                    <div className="text-xs text-indigo-700 mt-1">Stock · {branches.find(b=>b.id===branchItem.stock_source)?.name||'Own inventory'}</div>
                                                 </td>
                                                 <td className="py-3 px-4">
                                                     <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-green-50 text-green-600 border-green-100 uppercase tracking-tighter">Operational</span>
@@ -226,6 +239,7 @@ const ManageBranches: React.FC = () => {
                                 <input type="text" value={editingBranch.phone} onChange={e => setEditingBranch({ ...editingBranch, phone: e.target.value })} className="w-full p-2 border border-gray-200 rounded-lg bg-gray-50 focus:ring-2 focus:ring-yellow-50 outline-none text-sm" required />
                             </div>
 
+                            {locationField(editingBranch.stock_source,v=>setEditingBranch({...editingBranch,stock_source:v}),editingBranch.id)}
                             <div className="flex justify-end gap-2 pt-4 border-t border-gray-300">
                                 <button type="button" onClick={() => setEditingBranch(null)} className="px-4 py-2 bg-gray-100 text-gray-600 font-bold rounded-lg hover:bg-gray-200 transition-all text-xs">Cancel</button>
                                 <button type="submit" className="px-4 py-2 bg-yellow-500 text-white font-bold rounded-lg hover:bg-yellow-600 shadow-sm transition-all text-xs">Save Changes</button>

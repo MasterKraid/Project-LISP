@@ -4,21 +4,22 @@ import PageHeader from './PageHeader';
 import { apiFetch } from '../services/api';
 
 export const btn =
-  'inline-flex justify-center items-center gap-2 bg-slate-800 text-white hover:bg-indigo-700 disabled:opacity-40 rounded-xl font-bold px-4 py-2.5 text-sm';
+  'inline-flex justify-center items-center gap-2 bg-blue-600 text-white hover:bg-blue-700 disabled:opacity-40 rounded-lg font-bold px-4 py-2.5 text-sm shadow-sm transition-colors';
 export const light =
-  'inline-flex items-center justify-center gap-2 bg-slate-100 hover:bg-indigo-100 text-slate-700 font-bold rounded-xl px-3 py-2 text-sm disabled:opacity-40';
+  'inline-flex items-center justify-center gap-2 border border-gray-200 bg-gray-50 hover:border-blue-400 hover:bg-blue-50 text-gray-700 font-bold rounded-lg px-3 py-2 text-sm transition-colors disabled:opacity-40';
 export const field =
-  'block w-full min-w-0 rounded-xl border border-slate-200 px-3 py-2.5 bg-white text-sm text-slate-900 focus:ring-2 focus:ring-indigo-200';
+  'block w-full min-w-0 rounded-lg border border-gray-200 px-3 py-2 bg-gray-50 text-sm font-normal normal-case tracking-normal text-gray-800 focus:bg-white outline-none focus:ring-2 focus:ring-blue-100';
 export const row = 'flex flex-wrap gap-2 items-center';
 export const grid = 'grid gap-3 sm:grid-cols-2 lg:grid-cols-3';
-export const card = 'rounded-2xl border border-slate-200 p-4 bg-white space-y-3 shadow-sm min-w-0';
+export const card =
+  'rounded-xl border border-gray-200 p-4 bg-white space-y-3 shadow-sm min-w-0 hover:border-blue-200 transition-colors';
 export const money = (n: number) => '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 2 });
 export const post = (path: string, data: unknown) =>
   apiFetch(path, { method: 'POST', body: JSON.stringify(data) });
 export function Workspace({ title, children }: { title: string; children: ReactNode }) {
   return (
     <main className="mx-auto max-w-6xl p-3 sm:p-8 text-sm text-slate-700">
-      <section className="rounded-2xl bg-white shadow-xl p-3 sm:p-6 space-y-5">
+      <section className="rounded-2xl bg-white border border-slate-100 shadow-2xl p-4 sm:p-8 space-y-6">
         <PageHeader title={title} showActingAs={false} />
         {children}
       </section>
@@ -65,4 +66,18 @@ export async function excel(name: string, rows: unknown[][]) {
   } catch {
     alert('Unable to create workbook. Check your connection and retry.');
   }
+}
+
+export function Panel({ icon, title, children }: { icon: string; title: string; children: ReactNode }) {
+  return (
+    <fieldset className="min-w-0 border-2 border-gray-300 rounded-xl p-4 md:p-6 space-y-4">
+      <legend className="px-3 flex items-center gap-2 text-base md:text-lg font-bold uppercase tracking-tight text-gray-800">
+        <span className="w-7 h-7 rounded bg-gray-800 flex items-center justify-center text-white shadow-sm shrink-0">
+          <i className={'fa-solid text-xs ' + icon} />
+        </span>
+        {title}
+      </legend>
+      {children}
+    </fieldset>
+  );
 }

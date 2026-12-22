@@ -43,11 +43,12 @@ export function operation(fn: (req: Request) => unknown) {
 function branchOf(req: Request) {
   const user = db.prepare('SELECT role,branchId,material_access FROM users WHERE id=?').get(actor(req).id) as User;
   if (user?.role !== actor(req).role) throw Object.assign(Error('Refresh your account.'), { status: 403 });
-  if (user.role === 'CLIENT' && user.material_access) return user.branchId;
-  if (user?.role !== 'ADMIN') throw Object.assign(Error('Material access is disabled.'), { status: 403 });
-  const branch = Number(req.query.branch || user.branchId);
-  if (!db.prepare('SELECT id FROM branches WHERE id=?').get(branch)) throw Error('Unknown branch.');
-  return branch;
+  if (user.role !== 'ADMIN' && !(user.role === 'CLIENT' && user.material_access))
+    throw Object.assign(Error('Material access is disabled.'), { status: 403 });
+  const branch = user.role === 'ADMIN' ? Number(req.query.branch || user.branchId) : user.branchId;
+  const source = db.prepare('SELECT COALESCE(stock_source,id) FROM branches WHERE id=?').pluck().get(branch);
+  if (!source) throw Error('Unknown branch.');
+  return Number(source);
 }
 
 // Pending lines reserve stock. Only handover or dispatch changes on-hand counts.

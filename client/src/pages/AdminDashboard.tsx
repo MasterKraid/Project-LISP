@@ -82,10 +82,10 @@ const AdminDashboard: React.FC = () => {
                             <ul className="list-none p-0 m-0 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-2 gap-3 md:gap-4">
                                 <li><DashboardLink to="/receipt-form" icon={<ReceiptIcon />} text="Create Receipt" /></li>
                                 <li><DashboardLink to="/estimate-form" icon={<EstimateIcon />} text="Create Estimate" /></li>
-                                <li><DashboardLink to="/materials" icon={<i className="fa-solid fa-boxes-stacked"/>} text="Stock Management" /></li>
-                                <li><DashboardLink to="/admin/test-information" icon={<i className="fa-solid fa-flask"/>} text="Test Info Directory" /></li>
                                 <li><DashboardLink to="/admin/directory" icon={<ViewIcon />} text="View Directory" /></li>
                                 <li><DashboardLink to="/admin/estimates" icon={<ViewIcon />} text="View Estimates" /></li>
+                                <li><DashboardLink to="/materials" icon={<i className="fa-solid fa-boxes-stacked"/>} text="Stock Management" /></li>
+                                <li><DashboardLink to="/admin/test-information" icon={<i className="fa-solid fa-flask"/>} text="Test Info Directory" /></li>
                                 <li><DashboardLink to="/admin/labs" icon={<LabsIcon />} text="Manage Labs" /></li>
                                 <li><DashboardLink to="/my-ratelist" icon={<RatelistIcon />} text="My Ratelist" /></li>
                                 <li><DashboardLink to="/admin/system-status" icon={<i className="fa-solid fa-server"></i>} text="System Telemetry" /></li>

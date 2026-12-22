@@ -994,20 +994,39 @@ router.delete('/users/:id', isAdmin, (req, res) => {
 });
 
 // Branch Management
+function stockSource(value: unknown, id?: number) {
+    const source = value ? Number(value) : null;
+    if (!source) return null;
+    if (source === id || !db.prepare('SELECT id FROM branches WHERE id=? AND stock_source IS NULL').get(source))
+        throw Error('Select a branch with its own stock.');
+    if (id && db.prepare('SELECT id FROM branches WHERE stock_source=?').get(id))
+        throw Error('Reassign branches using this stock location first.');
+    if (id && db.prepare('SELECT id FROM materials WHERE branch=?').get(id))
+        throw Error('This branch already has an inventory. Move its stock before linking it.');
+    return source;
+}
+
 router.post('/branches', isAdmin, (req, res) => {
-    const { name, address, phone } = req.body;
+    const { name, address, phone, stock_source } = req.body;
     try {
-        db.prepare('INSERT INTO branches (name, address, phone) VALUES (?, ?, ?)').run(name, address, phone);
+        db.prepare('INSERT INTO branches (name,address,phone,stock_source) VALUES (?,?,?,?)')
+          .run(name,address,phone,stockSource(stock_source));
         res.status(201).json({ message: 'Branch created' });
-    } catch (e: any) { res.status(500).json({ message: e.message }); }
+    } catch (e: any) { res.status(400).json({ message: e.message }); }
 });
 
 router.put('/branches/:id', isAdmin, (req, res) => {
-    const { name, address, phone } = req.body;
+    const { name, address, phone, stock_source } = req.body;
+    const id=Number(req.params.id);
     try {
-        db.prepare('UPDATE branches SET name=?, address=?, phone=? WHERE id=?').run(name, address, phone, req.params.id);
+        const previous=db.prepare('SELECT stock_source FROM branches WHERE id=?').pluck().get(id);
+        const source=stock_source===undefined?previous:stockSource(stock_source,id);
+        if (previous !== source && db.prepare(`SELECT o.id FROM material_orders o JOIN users u ON u.id=o.client
+            WHERE u.branchId=? AND o.status IN ('Pending','Dispatched')`).get(id))
+            throw Error('Complete outstanding orders before changing stock location.');
+        db.prepare('UPDATE branches SET name=?, address=?, phone=?, stock_source=? WHERE id=?').run(name,address,phone,source,id);
         res.status(204).send();
-    } catch (e: any) { res.status(500).json({ message: e.message }); }
+    } catch (e: any) { res.status(400).json({ message: e.message }); }
 });
 
 router.post('/labs', isAdmin, (req, res) => {

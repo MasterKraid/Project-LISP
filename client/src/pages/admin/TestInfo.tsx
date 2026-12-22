@@ -1,6 +1,21 @@
+import ExcelImportModal from '../../components/ExcelImportModal';
+import CleanSelect from '../../components/CleanSelect';
+import SearchableDropdown from '../../components/SearchableDropdown';
 import { useState, useEffect } from 'react';
 import { apiFetch, apiService } from '../../services/api';
-import { Workspace, Modal, btn, light, field, row, grid, card, excel, post } from '../../components/Workspace';
+import {
+  Panel,
+  Workspace,
+  Modal,
+  btn,
+  light,
+  field,
+  row,
+  grid,
+  card,
+  excel,
+  post,
+} from '../../components/Workspace';
 const fields = {
   code: 'Test code',
   name: 'Test name',
@@ -34,7 +49,7 @@ export default function TestInfo() {
       .then((l) => setLabs(l.map((i) => i.name)))
       .catch(console.error);
   }, []);
-  const [pendingImport, setPendingImport] = useState<Partial<Test>[]>();
+  const [importOpen, setImportOpen] = useState(false);
   const visible = tests.filter(
     (t) =>
       [t.code, t.name].join(' ').toLowerCase().includes(query.trim().toLowerCase()) &&
@@ -45,73 +60,44 @@ export default function TestInfo() {
     try {
       await post(url, { rows });
       setEdit(undefined);
-      setPendingImport(undefined);
+
       await load();
       setNotice(rows.length + ' saved.');
     } catch (e: any) {
+      if (importOpen) throw e;
       alert(e.message);
     } finally {
       setBusy(false);
     }
   }
-  async function upload(file: File) {
-    try {
-      const book = new ExcelJS.Workbook();
-      await book.xlsx.load(await file.arrayBuffer());
-      const sheet = book.worksheets[0];
-      if (keys.some((k, i) => sheet.getCell(1, i + 1).text.trim() !== fields[k]))
-        throw Error('Use the template column headings in order.');
-      const rows: Partial<Test>[] = [];
-      sheet.eachRow((r: any, n: number) => {
-        if (n === 1) return;
-        const t = Object.fromEntries(keys.map((k, i) => [k, r.getCell(i + 1).text.trim()]));
-        if (!t.code || !t.name || !t.lab) throw Error('Missing test code, name or lab in row ' + n);
-        rows.push(t);
-      });
-      if (!rows.length) throw Error('No tests found.');
-      setPendingImport(rows);
-    } catch (e: any) {
-      alert(e.message);
-    }
-  }
   return (
     <Workspace title="Test Info Directory">
-      {pendingImport && (
-        <Modal title="Import test information" close={() => setPendingImport(undefined)}>
-          <p>Import {pendingImport.length} rows? Matching codes in the same lab will be updated.</p>
-          <button className={btn} disabled={busy} onClick={() => save(pendingImport)}>
-            Import records
-          </button>
-        </Modal>
-      )}
+      <ExcelImportModal
+        isOpen={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Import test information"
+        formatType="TEST_INFO"
+        columns={fields}
+        onImport={save}
+      />
       <div className={row}>
         <button className={btn} onClick={() => setEdit({})}>
           + Add test
         </button>
         <button className={light} onClick={() => excel('Test template', [Object.values(fields)])}>
-          Template
+          <i className="fa-solid fa-file-arrow-down" /> Template
         </button>
-        <label className={light + ' cursor-pointer'}>
+        <button className={light} onClick={() => setImportOpen(true)}>
+          <i className="fa-solid fa-file-import text-emerald-600" />
           Import Excel
-          <input
-            hidden
-            type="file"
-            disabled={busy}
-            accept=".xlsx"
-            onChange={(e) => {
-              const f = e.target.files?.[0];
-              if (f) upload(f);
-              e.target.value = '';
-            }}
-          />
-        </label>
+        </button>
         <button
           className={light}
           onClick={() =>
             excel('Test information', [Object.values(fields), ...visible.map((t) => keys.map((k) => t[k]))])
           }
         >
-          Export Excel
+          <i className="fa-solid fa-file-excel text-emerald-600" /> Export Excel
         </button>
         {notice}
       </div>
@@ -123,44 +109,44 @@ export default function TestInfo() {
           onChange={(e) => setQuery(e.target.value)}
         />
         {(['lab', 'container', 'frequency'] as const).map((k) => (
-          <select
+          <CleanSelect
             key={k}
-            className={field}
             value={filters[k] || ''}
-            onChange={(e) => setFilters({ ...filters, [k]: e.target.value })}
-          >
-            <option value="">{fields[k]} · All</option>
-            {[...new Set(tests.map((t) => t[k]).filter(Boolean))].sort().map((v) => (
-              <option key={v}>{v}</option>
-            ))}
-          </select>
+            onChange={(v) => setFilters({ ...filters, [k]: v })}
+            options={[
+              { value: '', label: fields[k] + ' · All' },
+              ...[...new Set(tests.map((t) => t[k]).filter(Boolean))].sort().map((v) => ({ value: v, label: v })),
+            ]}
+          />
         ))}
       </div>
-      <p>{visible.length} tests</p>
-      <div className={grid}>
-        {visible.map((t) => (
-          <article key={t.id} className={card}>
-            <p className="font-mono text-indigo-700">
-              {t.code} · {t.lab}
-            </p>
-            <h2 className="font-bold text-lg">{t.name}</h2>
-            <p>
-              {t.container} · TAT {t.tat || '—'} · {t.frequency}
-            </p>
-            <div className={row}>
-              <button className={btn} onClick={() => setView(t)}>
-                Details
-              </button>
-              <button className={light} onClick={() => setEdit(t)}>
-                Edit
-              </button>
-              <button className="text-red-600 p-2" onClick={() => setRemove(t)}>
-                Delete
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
+      <Panel title={'Tests (' + visible.length + ')'} icon="fa-flask">
+        {!visible.length && <p className="text-center text-gray-500 py-6">No tests to display.</p>}
+        <div className={grid}>
+          {visible.map((t) => (
+            <article key={t.id} className={card}>
+              <p className="font-mono text-indigo-700">
+                {t.code} · {t.lab}
+              </p>
+              <h2 className="font-bold text-lg">{t.name}</h2>
+              <p>
+                {t.container} · TAT {t.tat || '—'} · {t.frequency}
+              </p>
+              <div className={row}>
+                <button className={btn} onClick={() => setView(t)}>
+                  Details
+                </button>
+                <button className={light} onClick={() => setEdit(t)}>
+                  Edit
+                </button>
+                <button className="text-red-600 p-2" onClick={() => setRemove(t)}>
+                  Delete
+                </button>
+              </div>
+            </article>
+          ))}
+        </div>
+      </Panel>
       {view && (
         <Modal title={view.name} close={() => setView(undefined)}>
           {keys.map((k) => (
@@ -204,20 +190,26 @@ export default function TestInfo() {
               <label key={k}>
                 {fields[k]}
                 {['code', 'name', 'lab'].includes(k) ? ' *' : ''}
-                <input
-                  required={['code', 'name', 'lab'].includes(k)}
-                  list={k === 'lab' ? 'labs' : undefined}
-                  className={field}
-                  value={edit[k] || ''}
-                  onChange={(e) => setEdit({ ...edit, [k]: e.target.value })}
-                />
+                {k === 'lab' ? (
+                  <SearchableDropdown
+                    allowCustom
+                    placeholder="Select or enter lab"
+                    value={edit.lab || ''}
+                    options={labs.map((l) => ({ value: l, label: l }))}
+                    onChange={(lab) => setEdit((prev) => ({ ...prev, lab }))}
+                  />
+                ) : (
+                  <input
+                    required={['code', 'name', 'lab'].includes(k)}
+
+                    className={field}
+                    value={edit[k] || ''}
+                    onChange={(e) => setEdit({ ...edit, [k]: e.target.value })}
+                  />
+                )}
               </label>
             ))}
-            <datalist id="labs">
-              {labs.map((l) => (
-                <option key={l}>{l}</option>
-              ))}
-            </datalist>
+
             <p>Matching codes within a lab update the existing test.</p>
             <button className={btn} disabled={busy}>
               Save test

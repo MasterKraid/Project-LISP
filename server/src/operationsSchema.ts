@@ -6,6 +6,7 @@ export function migrateOperations(db: Database.Database) {
       const columns = db.pragma(`table_info(${table})`) as { name: string }[];
       if (!columns.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
     }
+    add('branches', 'stock_source', 'INTEGER REFERENCES branches(id)');
     add('users', 'material_access', 'INTEGER NOT NULL DEFAULT 0');
     add('receipt_items', 'custom_code', 'TEXT');
     add('receipt_items', 'selected_lab_id', 'INTEGER');

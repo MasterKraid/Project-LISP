@@ -6,7 +6,7 @@ import { Customer, Lab, Package, PackageList } from '../types';
 import SearchableDropdown from '../components/SearchableDropdown';
 import CleanSelect from '../components/CleanSelect';
 import CustomTests, { Custom } from '../components/CustomTests';
-import { Workspace, Modal, light, btn, field, row, grid, card, money, post } from '../components/Workspace';
+import { Panel, Workspace, Modal, light, btn, field, row, grid, card, money, post } from '../components/Workspace';
 
 export type PricedItem = {
   name: string;
@@ -214,19 +214,7 @@ export default function EstimateForm() {
     );
   return (
     <Workspace title={data.id ? 'Edit Estimate' : 'Create Estimate'}>
-      <section className={card}>
-        <div className={row}>
-          <h2 className="text-lg font-bold">Patient details</h2>
-          <button
-            className={light}
-            onClick={() => {
-              patch({ patient: {} });
-              setQuery('');
-            }}
-          >
-            Clear / anonymous
-          </button>
-        </div>
+      <Panel title="Patient details" icon="fa-user">
         <input
           className={field}
           placeholder="Find patient by name, mobile or ID"
@@ -251,10 +239,10 @@ export default function EstimateForm() {
             Patient name
             <input
               className={field}
-              placeholder="Anonymous"
-              disabled={!!patient.id}
+              placeholder="Full name"
+
               value={patient.name || ''}
-              onChange={(e) => patch({ patient: { ...patient, name: e.target.value } })}
+              onChange={(e) => patch({ patient: { ...patient, id: undefined, name: e.target.value } })}
             />
           </label>
           <label>
@@ -279,15 +267,12 @@ export default function EstimateForm() {
           </label>
           <label>
             Gender
-            <select
-              className={field}
+            <CleanSelect
               value={patient.gender || ''}
-              onChange={(e) => patch({ patient: { ...patient, gender: e.target.value as Customer['gender'] } })}
-            >
-              <option value="">Select</option>
-              <option>Male</option>
-              <option>Female</option>
-            </select>
+              placeholder="Select gender"
+              onChange={(gender) => patch({ patient: { ...patient, gender } })}
+              options={['Male', 'Female'].map((value) => ({ value, label: value }))}
+            />
           </label>
           <label>
             Referred by
@@ -307,11 +292,8 @@ export default function EstimateForm() {
             />
           </label>
         </div>
-      </section>
-      <section className={card}>
-        <h2 className="font-bold text-lg">
-          {options.length > 1 ? 'Compare laboratories' : 'Laboratory & rate list'}
-        </h2>
+      </Panel>
+      <Panel icon="fa-flask" title={options.length > 1 ? 'Compare laboratories' : 'Laboratory & rate list'}>
         {options.map((o, i) => {
           const lab = labs.find((l) => l.id === o.labId);
           return (
@@ -348,9 +330,8 @@ export default function EstimateForm() {
             + Compare another lab
           </button>
         )}
-      </section>
-      <section className={card}>
-        <h2 className="text-lg font-bold">Select tests</h2>
+      </Panel>
+      <Panel icon="fa-list-check" title="Select tests">
         <SearchableDropdown
           key={rows.length}
           value=""
@@ -441,7 +422,7 @@ export default function EstimateForm() {
             View estimates
           </Link>
         </div>
-      </section>
+      </Panel>
     </Workspace>
   );
 }

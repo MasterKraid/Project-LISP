@@ -19,6 +19,7 @@ export interface User {
 }
 
 export interface Branch {
+    stock_source?: number | null;
     id: number;
     name: string;
     address: string;
