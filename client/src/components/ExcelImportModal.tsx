@@ -7,7 +7,7 @@ export interface ExcelImportModalProps {
     onClose: () => void;
     title: string;
     targetName?: string;
-    formatType: 'RATELIST' | 'MASTER_RATELIST' | 'TEST_INFO';
+    formatType: 'RATELIST' | 'MASTER_RATELIST' | 'TEST_INFO' | 'STOCK';
     columns?: Record<string,string>;
     onImport: (parsedData: any[], mode: 'OVERWRITE' | 'APPEND') => Promise<void>;
 }
@@ -32,6 +32,8 @@ const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
     const fileInputRef = useRef<HTMLInputElement>(null);
 
+    const stock = formatType === 'STOCK';
+    const mergeOnly = stock || formatType === 'TEST_INFO';
     if (!isOpen) return null;
 
     const resetState = () => {
@@ -78,7 +80,7 @@ const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 throw new Error("Header row (Row 1) is empty. Please provide columns with headers.");
             }
 
-            if (formatType === 'TEST_INFO' && columns) {
+            if (mergeOnly && columns) {
                 const mapping = Object.entries(columns).map(([key,label]) => ({key,label,index:headers.indexOf(label.toLowerCase())+1}));
                 const missing=mapping.filter(c=>!c.index);
                 if(missing.length) throw Error('Missing columns: '+missing.map(c=>c.label).join(', '));
@@ -86,12 +88,15 @@ const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                 worksheet.eachRow((row:any,n:number)=>{
                     if(n===1)return;
                     const record=Object.fromEntries(mapping.map(c=>[c.key,row.getCell(c.index).text.trim()]));
-                    if(!record.code||!record.name||!record.lab)throw Error('Missing test code, name or lab in row '+n);
+                    if(stock){
+                        if(!record.code||!record.name||!record.unit) throw Error('Missing item code, name or unit in row '+n);
+                        record.rowNumber=String(n);
+                    } else if(!record.code||!record.name||!record.lab)throw Error('Missing test code, name or lab in row '+n);
                     rows.push(record);
                 });
-                if(!rows.length)throw Error('No tests found.');
+                if(!rows.length)throw Error('No records found.');
                 setParsedRows(rows);
-                setSuccessSummary(rows.length+' tests ready to import.');
+                setSuccessSummary(rows.length+(stock?' items':' tests')+' ready to import.');
             } else if (formatType === 'RATELIST') {
                 const required = ['code_name', 'name', 'mrp', 'b2b_price'];
                 const missing = required.filter(r => !headers.includes(r));
@@ -185,7 +190,7 @@ const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
     const handleConfirm = async () => {
         if (!parsedRows || parsedRows.length === 0) return;
 
-        if (formatType !== 'TEST_INFO' && mode === 'OVERWRITE') {
+        if (!mergeOnly && mode === 'OVERWRITE') {
             const confirmed = window.confirm(
                 `WARNING: You selected 'Overwrite Existing'. This will clear existing items in this list and replace them with the ${parsedRows.length} uploaded records. Proceed?`
             );
@@ -194,7 +199,7 @@ const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
 
         try {
             setIsSubmitting(true);
-            await onImport(parsedRows, formatType === 'TEST_INFO' ? 'APPEND' : mode);
+            await onImport(parsedRows, mergeOnly ? 'APPEND' : mode);
             handleClose();
         } catch (err: any) {
             setErrorIssue(`Import failed: ${err.message || err}`);
@@ -309,7 +314,11 @@ const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                             Required Spreadsheet Format
                         </div>
 
-                        {formatType === 'TEST_INFO' ? <>
+                        {stock ? <>
+                            <p>{Object.values(columns || {}).join(' · ')}</p>
+                            <p className="font-semibold text-amber-800">Matching codes update existing items. On hand sets the actual count, including reserved units. Leave it blank to keep the current count.</p>
+                            <p>New codes create items. Items missing from the workbook are kept.</p>
+                        </> : formatType === 'TEST_INFO' ? <>
                             <p>{Object.values(columns || {}).join(' · ')}</p>
                             <p className="text-indigo-700 font-semibold">Matching test codes in the same lab update existing records. Other records are kept.</p>
                         </> : formatType === 'RATELIST' ? (
@@ -368,7 +377,7 @@ const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                     </div>
 
                     {/* Toggle Button: Overwrite vs Append (Below description) */}
-                    {formatType !== 'TEST_INFO' && <div className="pt-2 border-t border-gray-100">
+                    {!mergeOnly && <div className="pt-2 border-t border-gray-100">
                         <label className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-2">
                             Import Mode
                         </label>
@@ -435,7 +444,7 @@ const ExcelImportModal: React.FC<ExcelImportModalProps> = ({
                         ) : (
                             <>
                                 <i className="fa-solid fa-file-import"></i>
-                                {formatType === 'TEST_INFO' ? 'Import tests' : mode === 'OVERWRITE' ? 'Overwrite & Import' : 'Append to Ratelist'}
+                                {stock ? 'Import stock' : formatType === 'TEST_INFO' ? 'Import tests' : mode === 'OVERWRITE' ? 'Overwrite & Import' : 'Append to Ratelist'}
                             </>
                         )}
                     </button>

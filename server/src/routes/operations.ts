@@ -28,14 +28,12 @@ export function operation(fn: (req: Request) => unknown) {
     try {
       res.json(db.transaction(() => fn(req))());
     } catch (e: any) {
-      res
-        .status(e.status || 400)
-        .json({
-          message:
-            e.code === 'SQLITE_CONSTRAINT_UNIQUE'
-              ? 'This code already exists. Edit the existing record.'
-              : e.message,
-        });
+      res.status(e.status || 400).json({
+        message:
+          e.code === 'SQLITE_CONSTRAINT_UNIQUE'
+            ? 'This code already exists. Edit the existing record.'
+            : e.message,
+      });
     }
   };
 }
@@ -108,6 +106,55 @@ router.get(
             .all(branch)
         : [],
     };
+  }),
+);
+
+router.post(
+  '/materials/import',
+  isAdmin,
+  operation((req) => {
+    const branch = branchOf(req);
+    const { rows, source } = req.body;
+    if (source !== branch) throw Error('Stock location changed. Refresh and retry.');
+    if (!Array.isArray(rows) || !rows.length) throw Error('No items found.');
+    const seen = new Set<string>();
+    let created = 0;
+    const lookup = db.prepare('SELECT id FROM materials WHERE branch=? AND code=?');
+    const insert = db.prepare('INSERT INTO materials(branch,code,name,unit,price,minimum) VALUES(?,?,?,?,?,?)');
+    const update = db.prepare('UPDATE materials SET name=?,unit=?,price=?,minimum=? WHERE id=?');
+    for (const r of rows) {
+      try {
+        const code = required(r.code).toUpperCase();
+        if (seen.has(code)) throw Error('Duplicate item code ' + code);
+        seen.add(code);
+        const existing = lookup.get(branch, code) as { id: number } | undefined;
+        const old = existing && itemFor(branch, existing.id);
+        if (old?.archived) throw Error(code + ' is archived. Restore it first.');
+        const unit = required(r.unit);
+        if (old?.quantity && old.unit !== unit) throw Error('Cannot change the unit of stocked items.');
+        function number(value: string, fallback: number) {
+          if (value === '') return fallback;
+          if (typeof value !== 'string' || !/^\d+(?:\.\d{1,2})?$/.test(value))
+            throw Error('Invalid quantity or price.');
+          return Number(value);
+        }
+        const price = Math.round(amount(number(r.price, (old?.price ?? 0) / 100)) * 100);
+        const minimum = count(number(r.minimum, old?.minimum ?? 0));
+        const quantity = count(number(r.quantity, old?.quantity ?? 0));
+        const name = required(r.name);
+        let id = existing?.id;
+        if (id) update.run(name, unit, price, minimum, id);
+        else {
+          id = Number(insert.run(branch, code, name, unit, price, minimum).lastInsertRowid);
+          created++;
+        }
+        const delta = quantity - (old?.quantity ?? 0);
+        if (delta) move(old || itemFor(branch, id), delta, 'Excel stock count', actor(req));
+      } catch (e: any) {
+        throw Error('Row ' + r.rowNumber + ' · ' + e.message);
+      }
+    }
+    return { created, updated: rows.length - created };
   }),
 );
 
