@@ -73,7 +73,7 @@ const PageHeader: React.FC<{ title: string, subtitle?: React.ReactNode, showBack
                                     }`}
                                     title="Active Client Wallet Balance"
                                 >
-                                    ₹{(actingAsClient.wallet_balance || 0).toFixed(2)}
+                                    {typeof actingAsClient.wallet_balance === 'number' ? `₹${actingAsClient.wallet_balance.toFixed(2)}` : '—'}
                                 </span>
                             )}
                             {actingAsClient && (

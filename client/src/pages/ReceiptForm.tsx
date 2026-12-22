@@ -1,3 +1,4 @@
+import { clearDirectoryCache } from './admin/ViewDirectory';
 import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate, Link, useParams } from 'react-router-dom';
 import PageHeader from '../components/PageHeader';
@@ -163,9 +164,7 @@ const ReceiptForm: React.FC = () => {
                     }
 
                     // Auto-select Master Entry client if this was created on behalf of client
-                    if (receipt.acting_as_client) {
-                        setActingAsClient(receipt.acting_as_client);
-                    }
+                    setActingAsClient(receipt.acting_as_client ?? null);
 
                     // Load customer
                     setSelectedCustomer(customer);
@@ -591,6 +590,7 @@ const ReceiptForm: React.FC = () => {
         try {
             if (isEditMode) {
                 await apiService.updateReceipt(parseInt(id!, 10), payload);
+                clearDirectoryCache();
                 if (refreshUser) {
                     await refreshUser();
                 }
@@ -612,6 +612,7 @@ const ReceiptForm: React.FC = () => {
                     payload,
                     user, branch, actingAsClient ? actingAsClient.id : undefined
                 );
+                clearDirectoryCache();
                 if (updatedUser) {
                     if (actingAsClient) {
                         setActingAsClient(updatedUser);
@@ -1234,7 +1235,9 @@ const ReceiptForm: React.FC = () => {
         );
     }
 
-    const effectiveClientForBlock = actingAsClient || (user?.role === 'CLIENT' ? user : null);
+    const walletClient = actingAsClient || (user?.role === 'CLIENT' ? user : null);
+    // Receipt details include client identity before the wallet request completes.
+    const effectiveClientForBlock = typeof walletClient?.wallet_balance === 'number' ? walletClient : null;
     const isCreationBlockedNotice = Boolean(
         effectiveClientForBlock &&
         (effectiveClientForBlock.creation_blocked || effectiveClientForBlock.wallet_balance <= 0) &&
@@ -1266,7 +1269,7 @@ const ReceiptForm: React.FC = () => {
                 {!isMobileView ? (
                     <div className="bg-white p-8 rounded-2xl shadow-2xl space-y-8 border border-slate-100">
                         <PageHeader
-                            title="New Receipt"
+                            title={isEditMode ? "Edit Receipt" : "New Receipt"}
                             subtitle={
                                 <div className="flex items-center gap-3 text-xs font-semibold text-slate-400 uppercase tracking-wider flex-wrap">
                                     <span>{branch?.name}</span>

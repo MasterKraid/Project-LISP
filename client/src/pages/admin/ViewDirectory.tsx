@@ -576,6 +576,7 @@ const ViewDirectory: React.FC = () => {
         try {
             if (revert) await apiService.revertReceipt(pendingReceiptId);
             else await apiService.deleteReceipt(pendingReceiptId);
+            setIsOpenModal(false);
             clearDirectoryCache();
             await loadDirectory(true);
         } catch (err) {
@@ -583,13 +584,12 @@ const ViewDirectory: React.FC = () => {
         }
     };
 
-    const handleDeleteCustomer = async (entry: DirectoryEntry, e: React.MouseEvent) => {
-        e.stopPropagation();
-        if (!window.confirm(`Are you sure you want to delete customer ${entry.customer_name}? This will remove them from the directory, but preserve all their receipt and ledger history.`)) {
-            return;
-        }
+    const [pendingCustomer, setPendingCustomer] = useState<DirectoryEntry | null>(null);
+
+    const handleDeleteCustomer = async () => {
+        if (!pendingCustomer) return;
         try {
-            await apiService.deleteCustomer(entry.customer_id);
+            await apiService.deleteCustomer(pendingCustomer.customer_id);
             clearDirectoryCache();
             await loadDirectory(true);
         } catch (err: any) {
@@ -939,16 +939,6 @@ const ViewDirectory: React.FC = () => {
                                                                             >
                                                                                 <i className="fa-solid fa-pen text-xs"></i>
                                                                             </Link>
-                                                                            <button
-                                                                                onClick={() => {
-                                                                                    setPendingReceiptId(entry.receipt_id);
-                                                                                    setIsChoiceModalOpen(true);
-                                                                                }}
-                                                                                className="w-8 h-8 inline-flex items-center justify-center bg-red-50 text-red-500 hover:bg-red-600 hover:text-white rounded border border-red-100 transition-all shadow-sm"
-                                                                                title="Delete / Revert Receipt"
-                                                                            >
-                                                                                <i className="fa-solid fa-file-circle-xmark text-xs"></i>
-                                                                            </button>
                                                                         </>
                                                                     )}
                                                                 </>
@@ -962,9 +952,21 @@ const ViewDirectory: React.FC = () => {
                                                                     >
                                                                         <i className="fa-solid fa-user-pen text-xs"></i>
                                                                     </Link>
+                                                                    {entry.receipt_id != null && (
+                                                                        <button
+                                                                            onClick={() => {
+                                                                                setPendingReceiptId(entry.receipt_id);
+                                                                                setIsChoiceModalOpen(true);
+                                                                            }}
+                                                                            className="w-8 h-8 inline-flex items-center justify-center bg-red-50 text-red-500 hover:bg-red-600 hover:text-white rounded border border-red-100 transition-all shadow-sm"
+                                                                            title="Delete / Revert Receipt"
+                                                                        >
+                                                                            <i className="fa-solid fa-file-circle-xmark text-xs"></i>
+                                                                        </button>
+                                                                    )}
                                                                     <button
-                                                                        onClick={(e) => handleDeleteCustomer(entry, e)}
-                                                                        className="w-8 h-8 inline-flex items-center justify-center bg-slate-50 text-slate-400 hover:bg-red-600 hover:text-white rounded border border-slate-100 transition-all"
+                                                                        onClick={() => setPendingCustomer(entry)}
+                                                                        className="w-8 h-8 inline-flex items-center justify-center bg-red-50 text-red-500 hover:bg-red-600 hover:text-white rounded border border-red-100 transition-all shadow-sm"
                                                                         title="Delete Customer"
                                                                     >
                                                                         <i className="fa-solid fa-trash-can text-xs"></i>
@@ -1355,6 +1357,16 @@ const ViewDirectory: React.FC = () => {
                                                             <i className="fa-solid fa-pen text-[10px]"></i>
                                                         </Link>
                                                     )}
+                                                    {isAdmin && rcpt.receipt_id != null && (
+                                                        <button type="button" title="Delete / Revert Receipt"
+                                                            onClick={() => {
+                                                                setPendingReceiptId(rcpt.receipt_id);
+                                                                setIsChoiceModalOpen(true);
+                                                            }}
+                                                            className="w-7 h-7 flex items-center justify-center bg-red-50 text-red-600 hover:bg-red-600 hover:text-white rounded-lg border border-red-100">
+                                                            <i className="fa-solid fa-trash-can text-[10px]"></i>
+                                                        </button>
+                                                    )}
                                                 </div>
                                             </div>
                                         ))}
@@ -1364,6 +1376,17 @@ const ViewDirectory: React.FC = () => {
                         </div>
                     </div>
                 </div>
+            )}
+
+            {pendingCustomer && (
+                <ChoiceModal
+                    isOpen
+                    onClose={() => setPendingCustomer(null)}
+                    title="Delete Customer"
+                    message={`Remove ${pendingCustomer.customer_name} from the directory? All receipt and ledger history will be preserved.`}
+                    deleteLabel="Delete Customer"
+                    onDelete={handleDeleteCustomer}
+                />
             )}
 
             <ChoiceModal

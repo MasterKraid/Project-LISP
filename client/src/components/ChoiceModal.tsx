@@ -5,7 +5,7 @@ interface ChoiceModalProps {
     onClose: () => void;
     title: string;
     message: string;
-    onRevert: () => void;
+    onRevert?: () => void;
     onDelete: () => void;
     revertLabel?: string;
     deleteLabel?: string;
@@ -46,19 +46,21 @@ const ChoiceModal: React.FC<ChoiceModalProps> = ({
                     </p>
 
                     <div className="space-y-3">
-                        <button
-                            onClick={() => {
-                                onRevert();
-                                onClose();
-                            }}
-                            className="w-full flex items-center justify-between p-4 bg-red-600 hover:bg-red-700 text-white rounded-xl transition-all group relative overflow-hidden shadow-lg shadow-red-200 active:scale-[0.98]"
-                        >
-                            <div className="text-left">
-                                <span className="block font-bold text-sm uppercase tracking-wider">{revertLabel}</span>
-                                <span className="text-[10px] opacity-80">Full administrative undo of all related records</span>
-                            </div>
-                            <i className="fa-solid fa-rotate-left transition-transform group-hover:-rotate-45"></i>
-                        </button>
+                        {onRevert && (
+                            <button
+                                onClick={() => {
+                                    onRevert();
+                                    onClose();
+                                }}
+                                className="w-full flex items-center justify-between p-4 bg-red-600 hover:bg-red-700 text-white rounded-xl transition-all group relative overflow-hidden shadow-lg shadow-red-200 active:scale-[0.98]"
+                            >
+                                <div className="text-left">
+                                    <span className="block font-bold text-sm uppercase tracking-wider">{revertLabel}</span>
+                                    <span className="text-[10px] opacity-80">Full administrative undo of all related records</span>
+                                </div>
+                                <i className="fa-solid fa-rotate-left transition-transform group-hover:-rotate-45"></i>
+                            </button>
+                        )}
 
                         <button
                             onClick={() => {
@@ -69,7 +71,7 @@ const ChoiceModal: React.FC<ChoiceModalProps> = ({
                         >
                             <div className="text-left">
                                 <span className="block font-bold text-sm uppercase tracking-wider">{deleteLabel}</span>
-                                <span className="text-[10px] opacity-80">Remove entry record while preserving statistics</span>
+                                {onRevert && <span className="text-[10px] opacity-80">Remove entry record while preserving statistics</span>}
                             </div>
                             <i className="fa-solid fa-trash-can transition-transform group-hover:scale-110"></i>
                         </button>
