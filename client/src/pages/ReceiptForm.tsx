@@ -1,3 +1,5 @@
+import WalletLock from '../components/WalletLock';
+import { receiptFooters } from '../receiptFooters';
 import CustomTests,{Custom} from '../components/CustomTests';
 import { clearDirectoryCache } from './admin/ViewDirectory';
 import React, { useState, useEffect, useMemo } from 'react';
@@ -36,6 +38,8 @@ const ReceiptForm: React.FC = () => {
     // Determine effective user role
     const isClientMode = user?.role === 'CLIENT' || actingAsClient !== null;
 
+    const showPayment = !isClientMode || (isEditMode && user?.role === 'ADMIN');
+
     // Data states
     const [labs, setLabs] = useState<Lab[]>([]);
     const [packageLists, setPackageLists] = useState<PackageList[]>([]);
@@ -64,13 +68,15 @@ const ReceiptForm: React.FC = () => {
 
     const [details, setDetails] = useState({
         amount_received: '',
-        due_amount_manual: '',
         num_tests: '',
         referred_by: 'DR. SELF',
         payment_method: 'Cash',
         notes: '',
         patient_notes: '',
     });
+    const [footer, setFooter] = useState<keyof typeof receiptFooters | ''>('');
+    const [confirmed, setConfirmed] = useState(false);
+    const [walletLock, setWalletLock] = useState(false);
     const [showPreview, setShowPreview] = useState(false);
 
     useEffect(() => {
@@ -132,7 +138,7 @@ const ReceiptForm: React.FC = () => {
         if (actingAsClient?.id && (user?.role === 'ADMIN' || user?.master_data_entry)) {
             apiService.getClientWallets().then(clients => {
                 const fresh = clients.find(c => c.id === actingAsClient.id);
-                if (fresh && fresh.wallet_balance !== actingAsClient.wallet_balance) {
+                if (fresh) {
                     setActingAsClient(fresh);
                 }
             }).catch(() => {});
@@ -196,8 +202,7 @@ const ReceiptForm: React.FC = () => {
                     }
 
                     setDetails({
-                        amount_received: receipt.amount_received.toString(),
-                        due_amount_manual: receipt.amount_due.toString(),
+                        amount_received: receipt.amount_due === 0 && receipt.amount_received === receipt.amount_final ? '' : String(receipt.amount_received),
                         num_tests: receipt.num_tests?.toString() || '',
                         referred_by: receipt.referred_by || 'DR. SELF',
                         payment_method: receipt.payment_method,
@@ -285,7 +290,7 @@ const ReceiptForm: React.FC = () => {
 
     // Validate and update item prices when package list changes (e.g. lab/category switch)
     useEffect(() => {
-        if (packages.length > 0 && items.length > 0) {
+        if (!isEditMode && packages.length > 0 && items.length > 0) {
             setItems(prevItems => {
                 let changed = false;
                 const updated = prevItems.map(item => {
@@ -525,13 +530,32 @@ const ReceiptForm: React.FC = () => {
         const receivedInput = details.amount_received.trim();
         const received = receivedInput === '' ? netPayable : (parseFloat(receivedInput) || 0);
 
-        const dueOverride = parseFloat(details.due_amount_manual);
-        const amountDue = !isNaN(dueOverride) ? dueOverride : Math.max(0, netPayable - received);
+        const amountDue = Math.round((netPayable - received) * 100) / 100;
 
         const validTests = items.filter(i => i.name && i.name.trim() !== '');
 
         return { totalMrp, totalDiscountAmount, totalB2B, subtotal, netPayable, amountDue, received, totalTests: validTests.length };
-    }, [items, details.amount_received, details.due_amount_manual]);
+    }, [items, details.amount_received]);
+
+    const walletClient = actingAsClient || (user?.role === 'CLIENT' ? user : null);
+    // Receipt details include client identity before the wallet request completes.
+    const effectiveClientForBlock = typeof walletClient?.wallet_balance === 'number' ? walletClient : null;
+    const isCreationBlockedNotice = Boolean(
+        effectiveClientForBlock &&
+        (effectiveClientForBlock.creation_blocked || effectiveClientForBlock.wallet_balance < 0) &&
+        !(
+            (!effectiveClientForBlock.creation_blocked && effectiveClientForBlock.allow_negative_balance &&
+                (!effectiveClientForBlock.negative_balance_allowed_until ||
+                 new Date(effectiveClientForBlock.negative_balance_allowed_until) >= new Date())) ||
+            effectiveClientForBlock.creation_unblocked_until === 'INFINITE' ||
+            (effectiveClientForBlock.creation_unblocked_until && new Date(effectiveClientForBlock.creation_unblocked_until) >= new Date())
+        )
+    );
+
+    const creationLocked = !isEditMode && isCreationBlockedNotice;
+    useEffect(() => {
+        setWalletLock(creationLocked);
+    }, [creationLocked, walletClient?.id]);
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -540,8 +564,13 @@ const ReceiptForm: React.FC = () => {
             return;
         }
 
+        if (creationLocked) {
+            setWalletLock(true);
+            return;
+        }
+
         // Robust guard for mobile flow submission
-        if (isMobileView && step < (isClientMode ? 3 : 4)) {
+        if (isMobileView && step < (showPayment ? 4 : 3)) {
             nextStep();
             return;
         }
@@ -569,20 +598,8 @@ const ReceiptForm: React.FC = () => {
             return;
         }
 
-        const receivedStr = details.amount_received.trim();
-        const receivedValue = receivedStr === '' ? calculations.netPayable : parseFloat(receivedStr);
-
-        if (receivedValue > calculations.netPayable) {
-            if (isEditMode) {
-                setDetails(prev => ({ ...prev, amount_received: calculations.netPayable.toString(), due_amount_manual: '' }));
-            } else {
-                alert("INVALID! RECEIVED AMOUNT CANNOT EXCEED NET PAYABLE. LEAVE BLANK FOR FULL PAYMENT.");
-                return;
-            }
-        }
-
-        if (!isEditMode && calculations.amountDue < 0) {
-            alert("Received amount cannot be more than the final amount.");
+        if (calculations.received < 0 || calculations.received > calculations.netPayable) {
+            alert('Enter an amount between ₹0 and ₹' + calculations.netPayable + ' or leave blank for full payment.');
             return;
         }
 
@@ -592,16 +609,18 @@ const ReceiptForm: React.FC = () => {
             return;
         }
 
+        setConfirmed(false);
         setShowPreview(true);
     };
 
     const handleConfirmSave = async () => {
-        if (!user || !branch || isSubmitting) return;
+        if (!user || !branch || isSubmitting || (!isEditMode && (!footer || !confirmed))) return;
         setIsSubmitting(true);
 
         const validItems = items.filter(i => i.name && i.name.trim() !== '');
         const parsedListId = selectedListId ? parseInt(selectedListId, 10) : NaN;
         const payload = {
+            footer_kind: footer || undefined,
             estimate_id: conversion?.estimateId,
             customer_data: { id: selectedCustomer?.id, ...newCustomer },
             lab_id: selectedLabId ? parseInt(selectedLabId, 10) : undefined,
@@ -664,6 +683,12 @@ const ReceiptForm: React.FC = () => {
                 }
             }
         } catch (error) {
+            if (/Insufficient wallet balance|Creation Block/i.test(String(error))) {
+                setShowPreview(false);
+                setWalletLock(true);
+                await refreshUser?.();
+                return;
+            }
             alert(`Failed to save receipt: ${error}`);
         } finally {
             setIsSubmitting(false);
@@ -682,7 +707,6 @@ const ReceiptForm: React.FC = () => {
             setSelectedListId('');
             setDetails({
                 amount_received: '',
-                due_amount_manual: '',
                 num_tests: '',
                 referred_by: 'DR. SELF',
                 payment_method: 'Cash',
@@ -1053,8 +1077,8 @@ const ReceiptForm: React.FC = () => {
 
                 {customAllowed&&<div><CustomTests disabled={!selectedListId||!selectedLabId} onAdd={addCustom}/></div>}
                 {/* Patient Notes (Clinical History) - visible for all user types */}
-                <div className="pt-2">
-                    <label className="text-xs font-bold text-slate-400 uppercase block mb-1">Patient Notes:</label>
+                <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl">
+                    <label className="text-xs font-bold text-amber-800 uppercase block mb-1">Patient Notes:</label>
                     <textarea
                         value={details.patient_notes}
                         onChange={e => setDetails({ ...details, patient_notes: e.target.value })}
@@ -1082,7 +1106,7 @@ const ReceiptForm: React.FC = () => {
                 <div className={`space-y-4 ${isClientMode ? 'md:col-span-2' : ''}`}>
                     <div>
                         <label className="text-xs font-bold text-slate-400 uppercase block mb-1">Received Amount</label>
-                        <input type="number" value={details.amount_received} onChange={e => setDetails({ ...details, amount_received: e.target.value })} placeholder="Full Payment (Leave Blank)" className="w-full p-3 border border-slate-200 rounded-xl text-sm font-bold text-blue-700" />
+                        <input type="number" min="0" step="0.01" value={details.amount_received} onChange={e => setDetails({ ...details, amount_received: e.target.value })} placeholder="Full Payment (Leave Blank)" className="w-full p-3 border border-slate-200 rounded-xl text-sm font-bold text-blue-700" />
                     </div>
                     <div>
                         <label className="text-xs font-bold text-slate-400 uppercase block mb-1">Payment via</label>
@@ -1109,7 +1133,7 @@ const ReceiptForm: React.FC = () => {
                                 <span className="text-right text-lg font-black text-blue-600">₹{calculations.netPayable.toFixed(0)}</span>
 
                                 <span className="text-sm text-slate-500 mt-1">Amount Received</span>
-                                <span className="text-right font-bold text-slate-700 mt-1">₹{calculations.received.toFixed(0)}</span>
+                                <span className="text-right font-bold text-slate-700 mt-1">₹{calculations.received.toFixed(2)}</span>
 
                                 {showB2BDetails && (
                                     <>
@@ -1126,7 +1150,7 @@ const ReceiptForm: React.FC = () => {
                             {calculations.amountDue > 0 && (
                                 <div className="bg-amber-50 border border-amber-100 p-4 rounded-2xl flex justify-between items-center">
                                     <span className="text-xs font-black text-amber-700 uppercase tracking-widest">Patient Pending Balance</span>
-                                    <span className="text-xl font-black text-amber-700">₹{calculations.amountDue.toFixed(0)}</span>
+                                    <span className="text-xl font-black text-amber-700">₹{calculations.amountDue.toFixed(2)}</span>
                                 </div>
                             )}
                         </>
@@ -1148,12 +1172,12 @@ const ReceiptForm: React.FC = () => {
                                 <span className="text-right text-xl font-black text-blue-600">₹{calculations.netPayable.toFixed(0)}</span>
 
                                 <span className="text-sm text-slate-500 mt-2">Amount Received</span>
-                                <span className="text-right font-bold text-slate-700 mt-2">₹{calculations.received.toFixed(0)}</span>
+                                <span className="text-right font-bold text-slate-700 mt-2">₹{calculations.received.toFixed(2)}</span>
                             </div>
 
                             <div className="bg-orange-50 border border-orange-100 p-4 rounded-2xl flex justify-between items-center">
                                 <span className="text-xs font-black text-orange-600 uppercase tracking-widest">Pending Balance</span>
-                                <span className="text-xl font-black text-orange-700">₹{calculations.amountDue.toFixed(0)}</span>
+                                <span className="text-xl font-black text-orange-700">₹{calculations.amountDue.toFixed(2)}</span>
                             </div>
                         </>
                     )}
@@ -1235,7 +1259,7 @@ const ReceiptForm: React.FC = () => {
                         )}
                     </section>
 
-                    {isClientMode ? (
+                    {!showPayment ? (
                         <section className="bg-slate-900 text-white p-6 rounded-2xl space-y-3 shadow-2xl">
                             <div className="flex justify-between text-xl font-black text-slate-100">
                                 <span>Total MRP</span>
@@ -1251,11 +1275,26 @@ const ReceiptForm: React.FC = () => {
                             <div className="flex justify-between text-sm opacity-60"><span>Gross Value</span> <span>₹{calculations.totalMrp.toFixed(2)}</span></div>
                             <div className="flex justify-between text-sm text-red-400 font-bold"><span>Total Discount</span> <span>- ₹{calculations.totalDiscountAmount.toFixed(2)}</span></div>
                             <div className="flex justify-between text-2xl font-black border-t border-slate-800 pt-3 text-green-400"><span>NET PAYABLE</span> <span>₹{calculations.netPayable.toFixed(0)}</span></div>
-                            <div className="flex justify-between text-sm font-bold text-blue-400 pt-1"><span>Received</span> <span>₹{calculations.received.toFixed(0)}</span></div>
-                            <div className="flex justify-between text-lg font-black text-orange-400"><span>DUE BALANCE</span> <span>₹{calculations.amountDue.toFixed(0)}</span></div>
+                            <div className="flex justify-between text-sm font-bold text-blue-400 pt-1"><span>Received</span> <span>₹{calculations.received.toFixed(2)}</span></div>
+                            <div className="flex justify-between text-lg font-black text-orange-400"><span>DUE BALANCE</span> <span>₹{calculations.amountDue.toFixed(2)}</span></div>
                         </section>
                     )}
 
+                    {!isEditMode && (
+                        <section className="p-4 rounded-xl border border-indigo-200 bg-indigo-50 space-y-2">
+                            <h3 className="text-sm font-bold text-indigo-900">Receipt footer *</h3>
+                            <div className="flex gap-2 items-center">
+                                <CleanSelect className="flex-1 min-w-0" placeholder="Select receipt type" value={footer}
+                                    options={[{value:'final', label:'Finalized receipt'}, {value:'payment', label:'Payment receipt only'}]}
+                                    onChange={value => { setFooter(value); setConfirmed(false); }} />
+                                <button type="button" disabled={!footer || confirmed} onClick={() => setConfirmed(true)}
+                                    className="px-4 py-2 rounded-lg text-white font-bold bg-indigo-600 disabled:opacity-60">
+                                    {confirmed ? 'Confirmed' : 'OK'}
+                                </button>
+                            </div>
+                            {footer && <p className="text-sm text-indigo-900">{receiptFooters[footer]}</p>}
+                        </section>
+                    )}
                     <div className="flex flex-col sm:flex-row gap-4 pt-4">
                         <button type="button" onClick={handleDiscard} className="flex-1 py-4 px-4 bg-slate-50 text-slate-400 font-black rounded-xl hover:bg-red-50 hover:text-red-500 transition-all uppercase text-xs tracking-widest">
                             Discard
@@ -1263,7 +1302,7 @@ const ReceiptForm: React.FC = () => {
                         <button type="button" onClick={() => setShowPreview(false)} className="flex-1 py-4 px-4 bg-slate-100 text-slate-600 font-black rounded-xl hover:bg-slate-800 hover:text-white transition-all uppercase text-xs tracking-widest">
                             Edit
                         </button>
-                        <button type="button" onClick={handleConfirmSave} disabled={isSubmitting || isLocked} className="flex-[2] py-4 px-4 bg-green-500 text-white font-black rounded-xl hover:bg-green-600 shadow-xl shadow-green-100 transform active:scale-95 transition-all flex items-center justify-center gap-2 uppercase text-sm tracking-widest disabled:bg-slate-300 disabled:shadow-none disabled:cursor-not-allowed">
+                        <button type="button" onClick={handleConfirmSave} disabled={isSubmitting || isLocked || (!isEditMode && !confirmed)} className="flex-[2] py-4 px-4 bg-green-500 text-white font-black rounded-xl hover:bg-green-600 shadow-xl shadow-green-100 transform active:scale-95 transition-all flex items-center justify-center gap-2 uppercase text-sm tracking-widest disabled:bg-slate-300 disabled:shadow-none disabled:cursor-not-allowed">
                             {isSubmitting ? 'Saving...' : 'Save & Generate Receipt'}
                         </button>
                     </div>
@@ -1272,28 +1311,17 @@ const ReceiptForm: React.FC = () => {
         );
     }
 
-    const walletClient = actingAsClient || (user?.role === 'CLIENT' ? user : null);
-    // Receipt details include client identity before the wallet request completes.
-    const effectiveClientForBlock = typeof walletClient?.wallet_balance === 'number' ? walletClient : null;
-    const isCreationBlockedNotice = Boolean(
-        effectiveClientForBlock &&
-        (effectiveClientForBlock.creation_blocked || effectiveClientForBlock.wallet_balance <= 0) &&
-        !(
-            effectiveClientForBlock.creation_unblocked_until === 'INFINITE' ||
-            (effectiveClientForBlock.creation_unblocked_until && new Date(effectiveClientForBlock.creation_unblocked_until) >= new Date())
-        )
-    );
-
     return (
         <div className="p-4 sm:p-8 max-w-5xl mx-auto min-h-screen">
             {conversion&&<p className="p-3 rounded-xl bg-indigo-50 text-indigo-800">Converting estimate #{conversion.estimateId} · {conversion.option.lab}. Complete patient details and check payment before saving.</p>}
-            {isCreationBlockedNotice && (
+            {walletLock && <WalletLock client={walletClient} close={() => setWalletLock(false)} />}
+            {creationLocked && (
                 <div className="bg-rose-50 border border-rose-200 text-rose-800 p-4 rounded-2xl mb-6 text-sm font-bold flex items-start gap-3 shadow-sm">
                     <i className="fa-solid fa-lock text-rose-600 text-xl shrink-0 mt-0.5"></i>
                     <span>
                         {effectiveClientForBlock?.creation_blocked
                             ? 'Creation Block is active. Please settle your balance or contact admin for a temporary unlock.'
-                            : 'Wallet balance is zero or negative. Please add funds or contact admin for a temporary unlock.'}
+                            : 'Wallet balance is negative. Please add funds or contact admin for a temporary unlock.'}
                     </span>
                 </div>
             )}
@@ -1303,7 +1331,7 @@ const ReceiptForm: React.FC = () => {
                     <span>This receipt is locked because it has already been finalized by data entry. To edit it, you must first mark it as incomplete from the Data Entry Workspace.</span>
                 </div>
             )}
-            <form onSubmit={handleSubmit} onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'TEXTAREA' && (e.target as HTMLElement).getAttribute('type') !== 'submit') { e.preventDefault(); } }} className="space-y-6">
+            <form noValidate={creationLocked} onSubmit={handleSubmit} onKeyDown={(e) => { if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'TEXTAREA' && (e.target as HTMLElement).getAttribute('type') !== 'submit') { e.preventDefault(); } }} className="space-y-6">
                 {!isMobileView ? (
                     <div className="bg-white p-8 rounded-2xl shadow-2xl space-y-8 border border-slate-100">
                         <PageHeader
@@ -1320,18 +1348,18 @@ const ReceiptForm: React.FC = () => {
 
                         {effectiveClientForBlock && (
                             <div className={`px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 text-xs font-bold ${
-                                effectiveClientForBlock.wallet_balance > 0
+                                effectiveClientForBlock.wallet_balance >= 0
                                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                                     : 'bg-rose-50 border-rose-200 text-rose-800'
                             }`}>
                                 <div className="flex items-center gap-2">
                                     <i className="fa-solid fa-wallet text-sm"></i>
-                                    <span className="uppercase tracking-wider">
-                                        Client Wallet ({effectiveClientForBlock.alias || effectiveClientForBlock.username})
+                                    <span className="normal-case">
+                                        {effectiveClientForBlock.alias || effectiveClientForBlock.username}, your wallet balance is:
                                     </span>
                                 </div>
                                 <span className={`text-base font-black ${
-                                    effectiveClientForBlock.wallet_balance > 0 ? 'text-emerald-700' : 'text-rose-700'
+                                    effectiveClientForBlock.wallet_balance >= 0 ? 'text-emerald-700' : 'text-rose-700'
                                 }`}>
                                     ₹{effectiveClientForBlock.wallet_balance.toFixed(2)}
                                 </span>
@@ -1341,7 +1369,7 @@ const ReceiptForm: React.FC = () => {
                         {renderCustomerStep()}
                         {renderReceiptDetailsStep()}
                         {renderPackagesStep()}
-                        {!isClientMode && renderPaymentStep()}
+                        {showPayment && renderPaymentStep()}
 
                         <div className="pt-6 border-t border-slate-100">
                             <button type="submit" disabled={isSubmitting || isLocked} className="w-full py-5 bg-blue-600 text-white font-black text-lg rounded-2xl hover:bg-blue-700 shadow-2xl shadow-blue-100 transform active:scale-[0.98] transition-all uppercase tracking-widest disabled:bg-slate-300 disabled:shadow-none disabled:cursor-not-allowed">
@@ -1356,7 +1384,7 @@ const ReceiptForm: React.FC = () => {
                                 <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold text-xs">
                                     <i className="fa-solid fa-list-check"></i>
                                 </div>
-                                <h2 className="font-bold text-slate-800 text-sm uppercase tracking-wide">Step {step} of {isClientMode ? 3 : 4}</h2>
+                                <h2 className="font-bold text-slate-800 text-sm uppercase tracking-wide">Step {step} of {showPayment ? 4 : 3}</h2>
                             </div>
                             <button type="button" onClick={handleDiscard} className="text-slate-400 hover:text-red-500 transition-colors">
                                 <i className="fa-solid fa-circle-xmark text-xl"></i>
@@ -1365,16 +1393,16 @@ const ReceiptForm: React.FC = () => {
 
                         {effectiveClientForBlock && (
                             <div className={`mx-4 mt-3 px-3.5 py-2.5 rounded-xl border flex items-center justify-between text-xs font-bold ${
-                                effectiveClientForBlock.wallet_balance > 0
+                                effectiveClientForBlock.wallet_balance >= 0
                                     ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
                                     : 'bg-rose-50 border-rose-200 text-rose-800'
                             }`}>
-                                <span className="flex items-center gap-1.5 uppercase tracking-wider text-[10px]">
+                                <span className="flex items-center gap-1.5 text-xs">
                                     <i className="fa-solid fa-wallet"></i>
-                                    Wallet Balance
+                                    {effectiveClientForBlock.alias || effectiveClientForBlock.username}, your wallet balance is:
                                 </span>
                                 <span className={`text-sm font-black ${
-                                    effectiveClientForBlock.wallet_balance > 0 ? 'text-emerald-700' : 'text-rose-700'
+                                    effectiveClientForBlock.wallet_balance >= 0 ? 'text-emerald-700' : 'text-rose-700'
                                 }`}>
                                     ₹{effectiveClientForBlock.wallet_balance.toFixed(2)}
                                 </span>
@@ -1385,7 +1413,7 @@ const ReceiptForm: React.FC = () => {
                             {step === 1 && renderCustomerStep()}
                             {step === 2 && renderReceiptDetailsStep()}
                             {step === 3 && renderPackagesStep()}
-                            {step === 4 && !isClientMode && renderPaymentStep()}
+                            {step === 4 && showPayment && renderPaymentStep()}
                         </div>
 
                         <footer className="p-6 bg-slate-50 rounded-b-3xl border-t border-slate-100 grid grid-cols-2 gap-4">
@@ -1399,7 +1427,7 @@ const ReceiptForm: React.FC = () => {
                                 </Link>
                             )}
 
-                            {step < (isClientMode ? 3 : 4) ? (
+                            {step < (showPayment ? 4 : 3) ? (
                                 <button
                                     key="next-btn"
                                     type="button"

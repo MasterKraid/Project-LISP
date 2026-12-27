@@ -767,7 +767,7 @@ const ManageWallets: React.FC = () => {
                                             <span className="text-xs font-bold text-gray-500 uppercase shrink-0">Hours</span>
                                         </div>
                                         <p className="text-[10px] text-gray-400">
-                                            Automatically re-locks after hours expire if balance stays &le; -1; turns off automatically once balance becomes positive.
+                                            Timed access expires after the selected hours. Infinite access stays active until changed, even after settlement.
                                         </p>
                                     </div>
                                 </div>

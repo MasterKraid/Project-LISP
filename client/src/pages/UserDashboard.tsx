@@ -139,7 +139,7 @@ const UserDashboard: React.FC = () => {
                     <button
                       onClick={() => setIsDueModalOpen(true)}
                       className={`font-bold px-3 py-1.5 rounded-full text-xs whitespace-nowrap flex items-center gap-1.5 shadow-xs hover:opacity-90 transition-all cursor-pointer ${
-                        user.wallet_balance <= 0
+                        user.wallet_balance < 0
                           ? 'bg-rose-100 text-rose-800 border border-rose-300 animate-pulse'
                           : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                       }`}
@@ -147,7 +147,7 @@ const UserDashboard: React.FC = () => {
                     >
                       <i className="fa-solid fa-wallet"></i>
                       <span>₹{user.wallet_balance.toFixed(2)}</span>
-                      {user.wallet_balance <= 0 && (
+                      {user.wallet_balance < 0 && (
                         <span className="text-[10px] bg-rose-600 text-white px-1.5 py-0.5 rounded-full uppercase ml-1">Pay Due</span>
                       )}
                     </button>

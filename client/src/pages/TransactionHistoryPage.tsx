@@ -204,7 +204,7 @@ const TransactionHistoryPage: React.FC = () => {
                                                                     className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200 text-[11px] font-bold transition-colors"
                                                                 >
                                                                     <i className="fa-solid fa-file-medical text-[10px]"></i>
-                                                                    View Report
+                                                                    More Info
                                                                 </Link>
                                                             </div>
                                                         )}

@@ -1,3 +1,4 @@
+import { isClientReportBlocked } from '../routes/shared';
 import { createTestDb } from './setup';
 
 describe('Report Viewing Lock Logic (WAL-1)', () => {
@@ -44,20 +45,7 @@ describe('Report Viewing Lock Logic (WAL-1)', () => {
         const client = db.prepare('SELECT wallet_balance, allow_negative_balance, negative_balance_allowed_until FROM users WHERE id = ?').get(clientId) as any;
         if (!client) return false;
 
-        let isNegativeAllowed = false;
-        if (client.wallet_balance > -1) {
-            isNegativeAllowed = true;
-        } else if (client.allow_negative_balance) {
-            if (client.negative_balance_allowed_until) {
-                const untilDate = new Date(client.negative_balance_allowed_until);
-                if (untilDate >= new Date()) {
-                    isNegativeAllowed = true;
-                }
-            } else {
-                isNegativeAllowed = true;
-            }
-        }
-        return isNegativeAllowed;
+        return !isClientReportBlocked(client);
     }
 
     test('client with balance <= -1 cannot view reports when negative allowed is false', () => {
@@ -76,7 +64,7 @@ describe('Report Viewing Lock Logic (WAL-1)', () => {
         expect(checkCanViewReport(104)).toBe(true);
     });
 
-    test('client with -0.50 balance (greater than -1) can view reports', () => {
-        expect(checkCanViewReport(105)).toBe(true);
+    test('client with -0.50 balance cannot view reports', () => {
+        expect(checkCanViewReport(105)).toBe(false);
     });
 });

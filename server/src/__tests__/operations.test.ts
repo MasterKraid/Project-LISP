@@ -105,6 +105,7 @@ test('technical directory upsert, lab separation, deletion and permissions', asy
 });
 const custom = { code: 'TC', name: 'Basic Health Check', mrp: 350, b2b_price: 140, mother_cost: 70 };
 const payload = {
+  footer_kind: 'final',
   customer_data: { name: 'Demo', gender: 'Male', age_years: 26 },
   lab_id: 1,
   package_list_id: 1,
@@ -206,4 +207,34 @@ test('material order is atomic across multiple items, zero prices are allowed, u
   await call(path('/items'), archive);
   expect((await call('/materials', undefined, 3)).items).toHaveLength(1);
   await call('/materials/orders', { lines: [second] }, 3, true);
+});
+
+test('receipt payment edits, footer, wallet controls and one sale per receipt', async () => {
+  const put = (path: string, data: any) => call(path, data, 1, false, 'PUT');
+  const wallet = () => db.prepare('SELECT * FROM users WHERE id=3').get() as any;
+  await put('/wallets/update', { clientId: 3, action: 'settle' });
+  const item = { name: 'Corporate Wellness Package', package_list_id: 2, mrp: 1000, discount: 0 };
+  const data = { ...payload, lab_id: 2, package_list_id: 2, items: [item], total_mrp: 1000,
+    amount_final: 1000, amount_received: 1000, footer_kind: 'payment' };
+  await call('/receipts', { context, payload: { ...data, footer_kind: undefined } }, 3, true);
+  const { newReceipt } = await call('/receipts', { context, payload: data }, 3);
+  expect(wallet().wallet_balance).toBe(-750);
+  await call('/receipts', { context, payload: data }, 3, true);
+  const path = '/receipts/' + newReceipt.id;
+  const updated = { ...data, items: [item, item], total_mrp: 2000, amount_final: 2000 };
+  for (const amount of [500, 1400.25, 0, 2000]) {
+    await put(path, { payload: { ...updated, amount_received: amount } });
+    expect((await call(path)).receipt).toMatchObject({ amount_due: 2000 - amount,
+      amount_received: amount, footer_kind: 'payment', lab_id: 2, generated_by: 'client@b2b.com' });
+    expect(wallet().wallet_balance).toBe(-1500);
+  }
+  expect((await call('/client/analysis', undefined, 3)).stats).toMatchObject({
+    total_spend: 1500, total_patients: 1, current_month_mrp: 2000, current_month_b2b: 1500,
+  });
+  await put('/wallets/code-block', { clientId: 3, target: 'creation', blocked: false, hours: 'INFINITE' });
+  await put('/wallets/code-block', { clientId: 3, target: 'report', blocked: true });
+  for (const action of ['settle', 'add', 'deduct']) {
+    await put('/wallets/update', { clientId: 3, action, amount: 100 });
+    expect(wallet()).toMatchObject({ creation_unblocked_until: 'INFINITE', creation_blocked: 0, report_blocked: 1 });
+  }
 });

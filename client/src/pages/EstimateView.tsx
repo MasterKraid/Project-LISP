@@ -310,7 +310,7 @@ const EstimateView: React.FC = () => {
                 <header className="text-center mb-6 pb-3 border-b border-slate-100">
                     <img src="/company-logo.png" alt="Company Logo" className="mx-auto h-16 mb-2" />
                     <p className="text-xs text-slate-500 font-medium">Dedicated To Care, Committed To Service</p>
-                    <div className="text-xl font-bold uppercase tracking-wider mt-3 text-slate-800">Medical Estimate · {estimate.status}</div>
+                    <div className="text-xl font-bold uppercase tracking-wider mt-3 text-slate-800">Estimate {estimate.status}</div>
                     {estimate.valid_until&&<p>Valid through {estimate.valid_until}</p>}
                     {quote?.options.length===1&&<p>{quote.options[0].lab}</p>}
                 </header>                {/* Meta Info */}

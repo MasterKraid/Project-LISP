@@ -112,7 +112,7 @@ const ClientAnalysis: React.FC = () => {
     const currentIdx = trend.length - 1;
     const currentVal = trend[currentIdx]?.spend || 0;
 
-    let priorIdx = 0;
+    let priorIdx = trend.findIndex(month => month.count > 0);
     if (monthsCount !== 'lifetime') {
       priorIdx = currentIdx - monthsCount;
     }
@@ -125,7 +125,7 @@ const ClientAnalysis: React.FC = () => {
     const priorMonthName = formatMonthName(trend[priorIdx]?.month);
 
     if (priorVal === 0) {
-      return { pct: currentVal > 0 ? 100 : 0, hasData: true, currentVal, priorVal, priorMonthName };
+      return { pct: 0, hasData: false, currentVal, priorVal, priorMonthName };
     }
 
     const pct = ((currentVal - priorVal) / priorVal) * 100;
@@ -173,20 +173,20 @@ const ClientAnalysis: React.FC = () => {
         ) : activeTab === 'BI' ? (
           <div className="space-y-6">
             {/* KPI Summary Cards */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
-              {/* Card 1: Wallet Balance */}
-              <div className="bg-gradient-to-br from-indigo-700 to-indigo-900 border border-indigo-950 p-5 rounded-2xl flex flex-col justify-between relative overflow-hidden group shadow-md hover:scale-[1.01] transition-transform duration-200 text-white">
-                <div className="absolute right-3 top-3 opacity-15 text-white group-hover:scale-110 transition-transform duration-200">
-                  <i className="fa-solid fa-wallet text-3xl"></i>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+              {/* Card 4: This Month's Patients (Swapped ANL-2) */}
+              <div className="bg-blue-50 border border-blue-150 p-5 rounded-2xl flex flex-col justify-between relative overflow-hidden group shadow-sm hover:scale-[1.01] transition-transform duration-200">
+                <div className="absolute right-3 top-3 opacity-15 text-blue-600 group-hover:scale-110 transition-transform duration-200">
+                  <i className="fa-solid fa-users text-3xl"></i>
                 </div>
-                <span className="text-[10px] font-black text-indigo-250 uppercase tracking-widest leading-none mb-2 block">
-                  Wallet Balance
+                <span className="text-[10px] font-bold text-blue-600 uppercase tracking-widest leading-none mb-2 block">
+                  This Month's Patients
                 </span>
-                <span className="text-2xl font-black leading-tight">
-                  ₹{(stats?.wallet_balance || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                <span className="text-2xl font-black text-blue-900 leading-tight">
+                  {stats?.current_month_patients || 0}
                 </span>
-                <div className="text-[9px] font-bold text-indigo-200 leading-none mt-3">
-                  Outstanding account funds available
+                <div className="text-[9px] font-bold text-blue-500 leading-none mt-3 flex items-center justify-between">
+                  <span>Referred patients this month</span>
                 </div>
               </div>
 
@@ -214,22 +214,6 @@ const ClientAnalysis: React.FC = () => {
                 <span className="text-2xl font-black text-emerald-900 leading-tight">
                   ₹{(stats?.current_month_b2b || 0).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </span>
-              </div>
-
-              {/* Card 4: This Month's Patients (Swapped ANL-2) */}
-              <div className="bg-blue-50 border border-blue-150 p-5 rounded-2xl flex flex-col justify-between relative overflow-hidden group shadow-sm hover:scale-[1.01] transition-transform duration-200">
-                <div className="absolute right-3 top-3 opacity-15 text-blue-600 group-hover:scale-110 transition-transform duration-200">
-                  <i className="fa-solid fa-users text-3xl"></i>
-                </div>
-                <span className="text-[10px] font-bold text-blue-600 uppercase tracking-widest leading-none mb-2 block">
-                  This Month's Patients
-                </span>
-                <span className="text-2xl font-black text-blue-900 leading-tight">
-                  {stats?.current_month_patients || 0}
-                </span>
-                <div className="text-[9px] font-bold text-blue-500 leading-none mt-3 flex items-center justify-between">
-                  <span>Referred patients this month</span>
-                </div>
               </div>
 
               {/* Card 5: MoM Performance */}
@@ -556,24 +540,24 @@ const ClientAnalysis: React.FC = () => {
                   </span>
                 </div>
                 <div className="text-[10px] font-bold text-indigo-150 leading-normal mt-4">
-                  Calculated based on total ledger deductions from the past 6 billing cycles.
+                  Average receipt B2B sales over the last six months.
                 </div>
               </div>
 
               {/* Card 2: Last 6 Months Avg Patients */}
-              <div className="bg-gradient-to-br from-slate-800 to-slate-950 border border-slate-900 p-6 rounded-2xl flex flex-col justify-between relative overflow-hidden group shadow-md hover:scale-[1.01] transition-transform duration-200 text-white">
+              <div className="bg-gradient-to-br from-indigo-500 to-blue-600 border border-indigo-200 p-6 rounded-2xl flex flex-col justify-between relative overflow-hidden group shadow-md hover:scale-[1.01] transition-transform duration-200 text-white">
                 <div className="absolute right-4 top-4 opacity-10 text-white group-hover:scale-110 transition-transform duration-200">
                   <i className="fa-solid fa-users text-5xl"></i>
                 </div>
                 <div>
-                  <span className="text-[10px] font-black text-emerald-300 uppercase tracking-widest leading-none mb-2 block">
+                  <span className="text-[10px] font-black text-indigo-100 uppercase tracking-widest leading-none mb-2 block">
                     Last 6 Months Avg Patients
                   </span>
-                  <span className="text-3xl font-black leading-tight block mt-1 text-emerald-100">
+                  <span className="text-3xl font-black leading-tight block mt-1 text-white">
                     {avgPatientsLast6Months.toFixed(1)} Patients / mo
                   </span>
                 </div>
-                <div className="text-[10px] font-bold text-slate-400 leading-normal mt-4">
+                <div className="text-[10px] font-bold text-indigo-100 leading-normal mt-4">
                   Average monthly patient volume over the last 6 billing cycles.
                 </div>
               </div>
@@ -619,9 +603,6 @@ const ClientAnalysis: React.FC = () => {
                 {/* Growth result card */}
                 <div className="w-full lg:w-96 bg-white border border-indigo-100 p-5 rounded-2xl shadow-sm flex flex-col justify-between gap-4">
                   <div>
-                    <span className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
-                      Growth Rate ({timeframe === 'lifetime' ? 'Lifetime' : `${timeframe} Months`})
-                    </span>
                     {growthData.hasData ? (
                       <div className="flex items-center gap-3 mt-2">
                         <span className={`text-4xl font-black tracking-tight ${growthData.pct >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
@@ -633,7 +614,7 @@ const ClientAnalysis: React.FC = () => {
                       </div>
                     ) : (
                       <div className="text-sm font-bold text-slate-400 mt-2 italic">
-                        Insufficient history in window
+                        {growthData.priorMonthName ? 'No percentage change available from a zero baseline' : 'Insufficient history in window'}
                       </div>
                     )}
                   </div>
@@ -645,7 +626,7 @@ const ClientAnalysis: React.FC = () => {
                     </div>
                     <div className="flex justify-between text-[11px]">
                       <span className="font-semibold text-slate-500">
-                        {timeframe === 'lifetime' ? 'Baseline Month:' : `Baseline (${growthData.priorMonthName || 'N/A'}):`}
+                        {`Baseline (${growthData.priorMonthName || 'N/A'}):`}
                       </span>
                       <span className="font-bold text-slate-800 font-mono">₹{growthData.priorVal.toLocaleString('en-IN', { minimumFractionDigits: 0 })}</span>
                     </div>
@@ -782,16 +763,16 @@ const ClientAnalysis: React.FC = () => {
 
               {isLifetimeOpen && (
                 <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-4 bg-white border-t border-slate-100">
-                  <div className="bg-blue-50 border border-blue-200 p-5 rounded-xl flex items-center justify-between">
+                  <div className="bg-gradient-to-br from-slate-800 to-slate-950 border border-slate-900 p-5 rounded-xl flex items-center justify-between">
                     <div>
-                      <span className="text-[10px] font-black text-blue-600 uppercase tracking-widest block mb-1">
+                      <span className="text-[10px] font-black text-emerald-300 uppercase tracking-widest block mb-1">
                         Lifetime Patients
                       </span>
-                      <span className="text-2xl font-black text-blue-900">
+                      <span className="text-2xl font-black text-emerald-100">
                         {lifetimePatients.toLocaleString('en-IN')}
                       </span>
                     </div>
-                    <i className="fa-solid fa-users text-2xl text-blue-300"></i>
+                    <i className="fa-solid fa-users text-2xl text-emerald-300"></i>
                   </div>
                   <div className="bg-slate-900 border border-slate-800 p-5 rounded-xl flex items-center justify-between text-white">
                     <div>

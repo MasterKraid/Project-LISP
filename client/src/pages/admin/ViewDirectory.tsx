@@ -1,3 +1,4 @@
+import WalletLock from '../../components/WalletLock';
 import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import PageHeader from '../../components/PageHeader';
@@ -61,6 +62,7 @@ const formatClientDateTime = (raw?: string): string => {
 const ViewDirectory: React.FC = () => {
     const { user } = useAuth();
     const location = useLocation();
+    const [walletLock, setWalletLock] = useState(false);
     const isClient = user?.role === 'CLIENT';
     const isAdmin = user?.role === 'ADMIN';
 
@@ -340,18 +342,19 @@ const ViewDirectory: React.FC = () => {
     const isReportViewBlocked =
         user?.role === 'CLIENT' &&
         !isReportUnblocked &&
-        (Boolean(user.report_blocked) || (typeof user.wallet_balance !== 'undefined' && user.wallet_balance <= -1));
+        (Boolean(user.report_blocked) || (typeof user.wallet_balance !== 'undefined' && user.wallet_balance < 0));
 
     const handleDownloadReport = async (report: LabReport) => {
         if (isReportViewBlocked) {
-            alert('Report viewing is locked due to an outstanding negative balance (-1 or less). Please clear your balance or contact admin.');
+            setWalletLock(true);
             return;
         }
         try {
             const response = await fetch(`/api/reports/${report.id}/download`);
             if (response.status === 403) {
                 const errData = await response.json();
-                alert(errData.message || 'Viewing blocked: Report viewing is locked for negative balance (-1 or less).');
+                if (isClient) setWalletLock(true);
+                else alert(errData.message || 'Viewing blocked.');
                 return;
             }
             if (!response.ok) throw new Error('File download failed');
@@ -382,7 +385,7 @@ const ViewDirectory: React.FC = () => {
 
     const handleViewReport = async (report: LabReport) => {
         if (isReportViewBlocked) {
-            alert('Report viewing is locked due to an outstanding negative balance (-1 or less). Please clear your balance or contact admin.');
+            setWalletLock(true);
             return;
         }
         window.open(`/api/reports/${report.id}/download?inline=true`, '_blank');
@@ -613,10 +616,11 @@ const ViewDirectory: React.FC = () => {
                 />
 
                 {/* Client Negative Balance Lock Warning */}
+                {walletLock && <WalletLock client={user} close={() => setWalletLock(false)} />}
                 {isClient && isReportViewBlocked && (
                     <div className="mb-6 p-4 bg-rose-50 border border-rose-200 rounded-xl text-rose-700 text-xs font-bold flex items-center gap-3">
                         <i className="fa-solid fa-lock text-rose-600 text-base"></i>
-                        <span>Report viewing is locked due to an outstanding negative balance (-1 or less). Please clear your balance or contact admin.</span>
+                        <span>Report viewing is locked. Settle any dues or contact your administrator.</span>
                     </div>
                 )}
 

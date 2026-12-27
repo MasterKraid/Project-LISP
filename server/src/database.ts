@@ -494,6 +494,19 @@ const schema = `
 export function initDb() {
     db.exec(schema);
     migrateOperations(db);
+    db.transaction(() => {
+        const columns = (table: string) => new Set((db.pragma('table_info(' + table + ')') as {name:string}[]).map(c => c.name));
+        if (!columns('receipts').has('footer_kind')) db.exec('ALTER TABLE receipts ADD COLUMN footer_kind TEXT');
+        if (!columns('users').has('manual_creation_block')) {
+            // Historical negative-balance locks were automatic and had no separate source flag.
+            db.exec(`
+                ALTER TABLE users ADD COLUMN manual_creation_block INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE users ADD COLUMN manual_report_block INTEGER NOT NULL DEFAULT 0;
+                UPDATE users SET manual_creation_block=creation_blocked, manual_report_block=report_blocked
+                WHERE wallet_balance >= 0;
+            `);
+        }
+    })();
 
     // Alter table to add alarm_done column if not present
     try {

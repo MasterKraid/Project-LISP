@@ -712,7 +712,7 @@ router.get('/client-wallets', isAuthenticated, (req, res) => {
     }
     // Sync expired hour-based unlocks for negative clients before returning
     try {
-        const negClients = db.prepare("SELECT id FROM users WHERE role = 'CLIENT' AND wallet_balance <= -1").all() as { id: number }[];
+        const negClients = db.prepare("SELECT id FROM users WHERE role = 'CLIENT' AND wallet_balance < 0").all() as { id: number }[];
         for (const c of negClients) {
             syncUserCodeLocks(db, c.id);
         }
@@ -1440,12 +1440,12 @@ router.put('/wallets/permissions', isAdmin, (req, res) => {
     try {
         const client = db.prepare('SELECT wallet_balance FROM users WHERE id = ?').get(clientId) as { wallet_balance: number } | undefined;
         const effectiveUntil = allow ? (until || 'INFINITE') : null;
-        const creationBlocked = allow ? 0 : (client && client.wallet_balance <= -1 ? 1 : 0);
+        const creationBlocked = allow ? 0 : (client && client.wallet_balance < 0 ? 1 : 0);
         db.prepare(`
             UPDATE users
             SET allow_negative_balance = ?,
                 negative_balance_allowed_until = ?,
-                creation_blocked = ?,
+                manual_creation_block = 0, creation_blocked = ?,
                 creation_unblocked_until = ?
             WHERE id = ?
         `).run(allow ? 1 : 0, allow ? until : null, creationBlocked, effectiveUntil, clientId);
@@ -1489,7 +1489,7 @@ router.put('/wallets/code-block', isAdmin, (req, res) => {
                 if (blocked) {
                     db.prepare(`
                         UPDATE users
-                        SET creation_blocked = 1,
+                        SET manual_creation_block = 1, creation_blocked = 1,
                             creation_unblocked_until = NULL,
                             allow_negative_balance = 0,
                             negative_balance_allowed_until = NULL
@@ -1498,7 +1498,7 @@ router.put('/wallets/code-block', isAdmin, (req, res) => {
                 } else {
                     db.prepare(`
                         UPDATE users
-                        SET creation_blocked = 0,
+                        SET manual_creation_block = 0, creation_blocked = 0,
                             creation_unblocked_until = ?,
                             allow_negative_balance = 1,
                             negative_balance_allowed_until = ?
@@ -1511,14 +1511,14 @@ router.put('/wallets/code-block', isAdmin, (req, res) => {
                 if (blocked) {
                     db.prepare(`
                         UPDATE users
-                        SET report_blocked = 1,
+                        SET manual_report_block = 1, report_blocked = 1,
                             report_unblocked_until = NULL
                         WHERE id = ?
                     `).run(clientId);
                 } else {
                     db.prepare(`
                         UPDATE users
-                        SET report_blocked = 0,
+                        SET manual_report_block = 0, report_blocked = 0,
                             report_unblocked_until = ?
                         WHERE id = ?
                     `).run(untilValue, clientId);
@@ -1756,7 +1756,7 @@ router.get('/reports/:id/download', isAuthenticated, (req, res) => {
             return res.status(403).json({ message: 'Forbidden: Unauthorized report download.' });
         }
 
-        // Enforce Report Block / negative balance viewing lock for B2B clients (-1 or less)
+        // Enforce Report Block / negative balance viewing lock for B2B clients
         if (user.role === 'CLIENT') {
             const client = db.prepare(`
                 SELECT wallet_balance, allow_negative_balance, negative_balance_allowed_until,
@@ -1764,7 +1764,7 @@ router.get('/reports/:id/download', isAuthenticated, (req, res) => {
                 FROM users WHERE id = ?
             `).get(user.id) as any;
             if (isClientReportBlocked(client)) {
-                return res.status(403).json({ message: "Viewing blocked: Report viewing is locked due to Code Block / negative balance (-1 or less)." });
+                return res.status(403).json({ message: "Report access is locked. Settle any dues or contact your administrator." });
             }
         }
 

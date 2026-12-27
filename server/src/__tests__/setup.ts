@@ -36,6 +36,8 @@ export function createTestDb() {
             wallet_balance REAL NOT NULL DEFAULT 0,
             allow_negative_balance BOOLEAN NOT NULL DEFAULT 0,
             negative_balance_allowed_until TEXT,
+            manual_creation_block INTEGER DEFAULT 0,
+            manual_report_block INTEGER DEFAULT 0,
             creation_blocked BOOLEAN NOT NULL DEFAULT 0,
             creation_unblocked_until TEXT,
             report_blocked BOOLEAN NOT NULL DEFAULT 0,

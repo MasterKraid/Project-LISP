@@ -68,7 +68,12 @@ const handleCustomerData = (customer_data: any, user_id: number): number => {
 
 function checkCustom(payload:any,user:User,proxy:unknown) {
     const custom = payload.items.filter((i:any)=>i.custom_code != null);
-    if (!custom.length && !payload.estimate_id) return null;
+    if (!custom.length && !payload.estimate_id) {
+        const list = payload.items[0]?.package_list_id || payload.package_list_id;
+        if (!payload.lab_id || !list) return null;
+        return db.prepare('SELECT l.id,l.logo_path FROM labs l JOIN lab_package_lists m ON m.lab_id=l.id WHERE l.id=? AND m.package_list_id=?')
+            .get(payload.lab_id, list) as Lab | undefined;
+    }
     if (user.role !== 'ADMIN' || proxy || payload.acting_as_client_id) throw Error('Custom tests and estimate conversions require an administrator acting as self.');
     const lab = db.prepare('SELECT l.id,l.logo_path FROM labs l JOIN lab_package_lists m ON m.lab_id=l.id WHERE l.id=? AND m.package_list_id=? AND l.is_deleted=0')
         .get(payload.lab_id,payload.package_list_id) as Lab | undefined;
@@ -87,6 +92,9 @@ function checkCustom(payload:any,user:User,proxy:unknown) {
 router.post('/receipts', isAuthenticated, (req, res) => {
     const user = (req.session as any).user as User;
     const { payload, context } = req.body;
+    if (!['final', 'payment'].includes(payload?.footer_kind)) {
+        return res.status(400).json({ message: 'Confirm the receipt footer before saving.' });
+    }
     const { branch, acting_as_client_id } = context || {};
 
     try {
@@ -156,8 +164,8 @@ router.post('/receipts', isAuthenticated, (req, res) => {
                 ? db.prepare('SELECT logo_path FROM labs JOIN lab_package_lists lpl ON labs.id = lpl.lab_id WHERE lpl.package_list_id = ? ORDER BY labs.is_deleted ASC, labs.id DESC LIMIT 1').get(payload.items[0].package_list_id) as Lab | undefined
                 : undefined);
 
-            const receiptResult = db.prepare(`INSERT INTO receipts (customer_id, branch_id, created_at, total_mrp, amount_final, amount_received, amount_due, payment_method, referred_by, notes, patient_notes, num_tests, logo_path, created_by_user_id, acting_as_client_id, b2b_cost, mother_b2b_cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-                .run(customerId, branch.id, getISTDateTimeString(), payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, payload.patient_notes || null, payload.num_tests || payload.items.length, lab?.logo_path, user.id, acting_as_client_id || null, totalB2BCost, totalMotherCost);
+            const receiptResult = db.prepare(`INSERT INTO receipts (customer_id, branch_id, created_at, total_mrp, amount_final, amount_received, amount_due, payment_method, referred_by, notes, patient_notes, num_tests, logo_path, created_by_user_id, acting_as_client_id, b2b_cost, mother_b2b_cost, footer_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                .run(customerId, branch.id, getISTDateTimeString(), payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, payload.patient_notes || null, payload.num_tests || payload.items.length, lab?.logo_path, user.id, acting_as_client_id || null, totalB2BCost, totalMotherCost, payload.footer_kind);
 
             const receiptId = receiptResult.lastInsertRowid;
             if (payload.estimate_id) {
@@ -260,22 +268,12 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
             }
 
             // 1. Determine old B2B client and old B2B cost from existing transaction or receipt
-            const oldTx = db.prepare('SELECT * FROM transactions WHERE receipt_id = ? AND type = ?').get(receiptId, 'RECEIPT_DEDUCTION') as Transaction | undefined;
-            let oldB2BCost = 0;
-            let oldClientId = -1;
-            if (oldTx) {
-                oldB2BCost = oldTx.amount_deducted;
-                oldClientId = oldTx.user_id;
-            } else if (existingReceipt.acting_as_client_id) {
-                oldClientId = existingReceipt.acting_as_client_id;
-                oldB2BCost = existingReceipt.amount_final;
-            } else {
-                const creator = db.prepare('SELECT role FROM users WHERE id = ?').get(existingReceipt.created_by_user_id) as { role: string } | undefined;
-                if (creator && creator.role === 'CLIENT') {
-                    oldClientId = existingReceipt.created_by_user_id;
-                    oldB2BCost = existingReceipt.amount_final;
-                }
-            }
+            const creatorRole = db.prepare('SELECT role FROM users WHERE id=?').pluck().get(existingReceipt.created_by_user_id);
+            const oldClientId = existingReceipt.acting_as_client_id ??
+                (creatorRole === 'CLIENT' ? existingReceipt.created_by_user_id : -1);
+            const oldB2BCost = existingReceipt.b2b_cost ?? Number(db.prepare(`
+                SELECT SUM(amount_deducted) FROM transactions WHERE receipt_id=? AND user_id=?
+                AND type IN ('RECEIPT_DEDUCTION','ADMIN_CREDIT')`).pluck().get(receiptId, oldClientId) || 0);
 
             // 2. Determine new B2B target client
             let newTargetClientId = -1;
@@ -300,10 +298,24 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
                 ? (db.prepare('SELECT package_list_id FROM user_package_list_access WHERE user_id = ?').all(newTargetClientId) as { package_list_id: number }[]).map(row => row.package_list_id)
                 : [];
 
+            // A payment-only edit must not reprice previously billed tests at today's rates.
+            const billed = oldClientId === newTargetClientId && oldClientId !== -1
+                ? db.prepare('SELECT package_name,package_list_id,b2b_price FROM receipt_items WHERE receipt_id=?').all(receiptId) as any[]
+                : [];
+            const originalCount = billed.length;
+            const hasBreakdown = Math.abs(billed.reduce((sum, i) => sum + (i.b2b_price || 0), 0) - oldB2BCost) < 0.005;
             const itemsWithB2B = (payload.items || []).map((item: any) => {
                 let actualB2B = item.custom_code ? item.b2b_price : 0;
                 let resolvedListId = Number(item.package_list_id || payload.package_list_id) || null;
                 if (newTargetClientId !== -1) {
+                    const index = billed.findIndex(i => i.package_name === item.name && (i.package_list_id == null || i.package_list_id === resolvedListId));
+                    if (index >= 0) {
+                        const [saved] = billed.splice(index, 1);
+                        if (hasBreakdown && saved.b2b_price != null) {
+                            newB2BCost += saved.b2b_price;
+                            return { ...item, package_list_id: resolvedListId, b2b_price: saved.b2b_price };
+                        }
+                    }
                     if (clientListIds.length === 0) {
                         throw new Error(`No rate lists assigned to client for item: ${item.name}`);
                     }
@@ -325,6 +337,12 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
                 }
                 return { ...item, package_list_id: resolvedListId, b2b_price: actualB2B };
             });
+
+            // Some legacy item rows lack a complete price breakdown. The saved receipt total
+            // remains authoritative when the test list is unchanged.
+            if (originalCount && originalCount === itemsWithB2B.length && !billed.length) {
+                newB2BCost = oldB2BCost;
+            }
 
             // 5. Handle wallet adjustments cleanly without mutating past transaction ledger
             if (oldClientId !== -1 && newTargetClientId !== -1 && oldClientId === newTargetClientId) {
@@ -423,6 +441,11 @@ router.put('/receipts/:id', isAuthenticated, (req, res) => {
                 : undefined);
 
             // 9. Update receipt metadata
+            const received = Number(payload.amount_received);
+            if (!Number.isFinite(received) || received < 0 || received > payload.amount_final) {
+                throw Error('Received amount must be between zero and net payable.');
+            }
+            payload.amount_due = Math.round((payload.amount_final - received) * 100) / 100;
             const nextPatientNotes = payload.patient_notes !== undefined ? (payload.patient_notes || null) : (existingReceipt.patient_notes || null);
             db.prepare(`UPDATE receipts SET customer_id = ?, total_mrp = ?, amount_final = ?, amount_received = ?, amount_due = ?, payment_method = ?, referred_by = ?, notes = ?, patient_notes = ?, num_tests = ?, logo_path = ?, acting_as_client_id = ?, b2b_cost = ?, mother_b2b_cost = ? WHERE id = ?`)
                 .run(customerId, payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, nextPatientNotes, payload.num_tests || (payload.items || []).length, lab?.logo_path || existingReceipt.logo_path, newTargetClientId !== -1 ? newTargetClientId : null, newB2BCost, totalMotherCost, receiptId);
@@ -569,6 +592,7 @@ router.get('/receipts/:id', isAuthenticated, (req, res) => {
 
         const enrichedReceipt = {
             ...receipt,
+            generated_by: db.prepare('SELECT username FROM users WHERE id=?').pluck().get(receipt.created_by_user_id),
             display_doc_id: `RCPT-${String(receipt.id).padStart(6, '0')}`,
             client_name,
             lab_id: labInfo?.lab_id || null,
@@ -829,13 +853,16 @@ router.get('/client/analysis', isAuthenticated, (req, res) => {
         const lastMonthDate = new Date(istNow.getFullYear(), istNow.getMonth() - 1, 1);
         const lastMonthStr = `${lastMonthDate.getFullYear()}-${String(lastMonthDate.getMonth() + 1).padStart(2, '0')}`;
 
+        // A receipt can have several deductions after edits. Only legacy receipts need the ledger fallback.
+        const receiptSpend = `COALESCE(r.b2b_cost, (SELECT SUM(t.amount_deducted)
+            FROM transactions t WHERE t.receipt_id=r.id AND t.user_id=COALESCE(r.acting_as_client_id,r.created_by_user_id)
+            AND t.type IN ('RECEIPT_DEDUCTION','ADMIN_CREDIT')), 0)`;
         // 1. Spends, Count, and MRP (Never expose profit to clients)
         const stats = db.prepare(`
             SELECT 
                 COUNT(r.id) as total_orders,
-                SUM(COALESCE(r.b2b_cost, t.amount_deducted, 0)) as total_spend
+                SUM(${receiptSpend}) as total_spend
             FROM receipts r
-            LEFT JOIN transactions t ON t.receipt_id = r.id AND t.type = 'RECEIPT_DEDUCTION'
             WHERE r.acting_as_client_id = ? OR (r.acting_as_client_id IS NULL AND r.created_by_user_id = ?)
         `).get(clientId, clientId) as { total_orders: number; total_spend: number };
 
@@ -843,11 +870,10 @@ router.get('/client/analysis', isAuthenticated, (req, res) => {
         const monthlyStats = db.prepare(`
             SELECT 
                 SUM(CASE WHEN (substr(r.created_at, 7, 4) || '-' || substr(r.created_at, 4, 2)) = ? THEN r.total_mrp ELSE 0 END) as current_month_mrp,
-                SUM(CASE WHEN (substr(r.created_at, 7, 4) || '-' || substr(r.created_at, 4, 2)) = ? THEN COALESCE(r.b2b_cost, t.amount_deducted, 0) ELSE 0 END) as current_month_b2b,
+                SUM(CASE WHEN (substr(r.created_at, 7, 4) || '-' || substr(r.created_at, 4, 2)) = ? THEN ${receiptSpend} ELSE 0 END) as current_month_b2b,
                 SUM(CASE WHEN (substr(r.created_at, 7, 4) || '-' || substr(r.created_at, 4, 2)) = ? THEN 1 ELSE 0 END) as current_month_patients,
-                SUM(CASE WHEN (substr(r.created_at, 7, 4) || '-' || substr(r.created_at, 4, 2)) = ? THEN COALESCE(r.b2b_cost, t.amount_deducted, 0) ELSE 0 END) as last_month_b2b
+                SUM(CASE WHEN (substr(r.created_at, 7, 4) || '-' || substr(r.created_at, 4, 2)) = ? THEN ${receiptSpend} ELSE 0 END) as last_month_b2b
             FROM receipts r
-            LEFT JOIN transactions t ON t.receipt_id = r.id AND t.type = 'RECEIPT_DEDUCTION'
             WHERE r.acting_as_client_id = ? OR (r.acting_as_client_id IS NULL AND r.created_by_user_id = ?)
         `).get(currentMonthStr, currentMonthStr, currentMonthStr, lastMonthStr, clientId, clientId) as {
             current_month_mrp: number;
@@ -861,10 +887,9 @@ router.get('/client/analysis', isAuthenticated, (req, res) => {
             SELECT 
                 substr(r.created_at, 1, 10) as date_str,
                 COUNT(r.id) as count,
-                SUM(COALESCE(r.b2b_cost, t.amount_deducted, 0)) as spend,
+                SUM(${receiptSpend}) as spend,
                 SUM(COALESCE(r.total_mrp, 0)) as mrp
             FROM receipts r
-            LEFT JOIN transactions t ON t.receipt_id = r.id AND t.type = 'RECEIPT_DEDUCTION'
             WHERE r.acting_as_client_id = ? OR (r.acting_as_client_id IS NULL AND r.created_by_user_id = ?)
             GROUP BY date_str
         `).all(clientId, clientId) as { date_str: string; count: number; spend: number; mrp: number }[];
@@ -884,14 +909,13 @@ router.get('/client/analysis', isAuthenticated, (req, res) => {
         const yesterdayStats = getDailyStats(yesterdayStr);
         const dayBeforeStats = getDailyStats(dayBeforeStr);
 
-        // 2. Continuous 6-Month Volume & Spend Trend (Empty months filled with 0; no profit)
+        // 2. Continuous monthly volume & Spend Trend (Empty months filled with 0; no profit)
         const rawTrends = db.prepare(`
             SELECT 
                 (substr(r.created_at, 7, 4) || '-' || substr(r.created_at, 4, 2)) as month,
                 COUNT(r.id) as count,
-                SUM(COALESCE(r.b2b_cost, t.amount_deducted, 0)) as spend
+                SUM(${receiptSpend}) as spend
             FROM receipts r
-            LEFT JOIN transactions t ON t.receipt_id = r.id AND t.type = 'RECEIPT_DEDUCTION'
             WHERE r.acting_as_client_id = ? OR (r.acting_as_client_id IS NULL AND r.created_by_user_id = ?)
             GROUP BY month
         `).all(clientId, clientId) as any[];
@@ -905,7 +929,10 @@ router.get('/client/analysis', isAuthenticated, (req, res) => {
         });
 
         const continuousTrend: any[] = [];
-        for (let i = 5; i >= 0; i--) {
+        const firstMonth = rawTrends.map(t => t.month).filter(m => /^\d{4}-\d{2}$/.test(m)).sort()[0] || currentMonthStr;
+        const historyMonths = (istNow.getFullYear() - Number(firstMonth.slice(0,4))) * 12 +
+            istNow.getMonth() + 1 - Number(firstMonth.slice(5));
+        for (let i = Math.max(5, historyMonths); i >= 0; i--) {
             const d = new Date(istNow.getFullYear(), istNow.getMonth() - i, 1);
             const mStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
             const data = trendMap[mStr] || { count: 0, spend: 0 };
