@@ -166,7 +166,7 @@ export interface DirectoryEntry {
 }
 
 export interface Receipt {
-    footer_kind?: 'final' | 'payment';
+    footer_kind?: 'final' | 'payment' | 'b2b';
     generated_by?: string;
     id: number;
     customer_id: number;

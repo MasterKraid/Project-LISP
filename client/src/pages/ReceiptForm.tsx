@@ -75,6 +75,7 @@ const ReceiptForm: React.FC = () => {
         patient_notes: '',
     });
     const [footer, setFooter] = useState<keyof typeof receiptFooters | ''>('');
+    const requiresFooter = !isEditMode && user?.role !== 'CLIENT';
     const [confirmed, setConfirmed] = useState(false);
     const [walletLock, setWalletLock] = useState(false);
     const [showPreview, setShowPreview] = useState(false);
@@ -614,13 +615,13 @@ const ReceiptForm: React.FC = () => {
     };
 
     const handleConfirmSave = async () => {
-        if (!user || !branch || isSubmitting || (!isEditMode && (!footer || !confirmed))) return;
+        if (!user || !branch || isSubmitting || (requiresFooter && (!footer || !confirmed))) return;
         setIsSubmitting(true);
 
         const validItems = items.filter(i => i.name && i.name.trim() !== '');
         const parsedListId = selectedListId ? parseInt(selectedListId, 10) : NaN;
         const payload = {
-            footer_kind: footer || undefined,
+            footer_kind: user.role === 'CLIENT' ? 'b2b' : footer || undefined,
             estimate_id: conversion?.estimateId,
             customer_data: { id: selectedCustomer?.id, ...newCustomer },
             lab_id: selectedLabId ? parseInt(selectedLabId, 10) : undefined,
@@ -1280,7 +1281,7 @@ const ReceiptForm: React.FC = () => {
                         </section>
                     )}
 
-                    {!isEditMode && (
+                    {requiresFooter && (
                         <section className="p-4 rounded-xl border border-indigo-200 bg-indigo-50 space-y-2">
                             <h3 className="text-sm font-bold text-indigo-900">Receipt footer *</h3>
                             <div className="flex gap-2 items-center">
@@ -1302,7 +1303,7 @@ const ReceiptForm: React.FC = () => {
                         <button type="button" onClick={() => setShowPreview(false)} className="flex-1 py-4 px-4 bg-slate-100 text-slate-600 font-black rounded-xl hover:bg-slate-800 hover:text-white transition-all uppercase text-xs tracking-widest">
                             Edit
                         </button>
-                        <button type="button" onClick={handleConfirmSave} disabled={isSubmitting || isLocked || (!isEditMode && !confirmed)} className="flex-[2] py-4 px-4 bg-green-500 text-white font-black rounded-xl hover:bg-green-600 shadow-xl shadow-green-100 transform active:scale-95 transition-all flex items-center justify-center gap-2 uppercase text-sm tracking-widest disabled:bg-slate-300 disabled:shadow-none disabled:cursor-not-allowed">
+                        <button type="button" onClick={handleConfirmSave} disabled={isSubmitting || isLocked || (requiresFooter && !confirmed)} className="flex-[2] py-4 px-4 bg-green-500 text-white font-black rounded-xl hover:bg-green-600 shadow-xl shadow-green-100 transform active:scale-95 transition-all flex items-center justify-center gap-2 uppercase text-sm tracking-widest disabled:bg-slate-300 disabled:shadow-none disabled:cursor-not-allowed">
                             {isSubmitting ? 'Saving...' : 'Save & Generate Receipt'}
                         </button>
                     </div>

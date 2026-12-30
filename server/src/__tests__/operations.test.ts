@@ -216,8 +216,13 @@ test('receipt payment edits, footer, wallet controls and one sale per receipt', 
   const item = { name: 'Corporate Wellness Package', package_list_id: 2, mrp: 1000, discount: 0 };
   const data = { ...payload, lab_id: 2, package_list_id: 2, items: [item], total_mrp: 1000,
     amount_final: 1000, amount_received: 1000, footer_kind: 'payment' };
-  await call('/receipts', { context, payload: { ...data, footer_kind: undefined } }, 3, true);
-  const { newReceipt } = await call('/receipts', { context, payload: data }, 3);
+  const withoutFooter = { ...data, footer_kind: undefined };
+  for (const staff of [1, 2]) {
+    await call('/receipts', { context, payload: withoutFooter }, staff, true);
+    await call('/receipts', { context, payload: { ...data, footer_kind: 'b2b' } }, staff, true);
+  }
+  const { newReceipt } = await call('/receipts', { context, payload: withoutFooter }, 3);
+  expect(newReceipt.footer_kind).toBe('b2b');
   expect(wallet().wallet_balance).toBe(-750);
   await call('/receipts', { context, payload: data }, 3, true);
   const path = '/receipts/' + newReceipt.id;
@@ -225,7 +230,7 @@ test('receipt payment edits, footer, wallet controls and one sale per receipt', 
   for (const amount of [500, 1400.25, 0, 2000]) {
     await put(path, { payload: { ...updated, amount_received: amount } });
     expect((await call(path)).receipt).toMatchObject({ amount_due: 2000 - amount,
-      amount_received: amount, footer_kind: 'payment', lab_id: 2, generated_by: 'client@b2b.com' });
+      amount_received: amount, footer_kind: 'b2b', lab_id: 2, generated_by: 'client@b2b.com' });
     expect(wallet().wallet_balance).toBe(-1500);
   }
   expect((await call('/client/analysis', undefined, 3)).stats).toMatchObject({

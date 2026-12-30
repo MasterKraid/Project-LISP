@@ -92,7 +92,8 @@ function checkCustom(payload:any,user:User,proxy:unknown) {
 router.post('/receipts', isAuthenticated, (req, res) => {
     const user = (req.session as any).user as User;
     const { payload, context } = req.body;
-    if (!['final', 'payment'].includes(payload?.footer_kind)) {
+    const footerKind = user.role === 'CLIENT' ? 'b2b' : payload?.footer_kind;
+    if (!payload || (user.role !== 'CLIENT' && !['final', 'payment'].includes(footerKind))) {
         return res.status(400).json({ message: 'Confirm the receipt footer before saving.' });
     }
     const { branch, acting_as_client_id } = context || {};
@@ -165,7 +166,7 @@ router.post('/receipts', isAuthenticated, (req, res) => {
                 : undefined);
 
             const receiptResult = db.prepare(`INSERT INTO receipts (customer_id, branch_id, created_at, total_mrp, amount_final, amount_received, amount_due, payment_method, referred_by, notes, patient_notes, num_tests, logo_path, created_by_user_id, acting_as_client_id, b2b_cost, mother_b2b_cost, footer_kind) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-                .run(customerId, branch.id, getISTDateTimeString(), payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, payload.patient_notes || null, payload.num_tests || payload.items.length, lab?.logo_path, user.id, acting_as_client_id || null, totalB2BCost, totalMotherCost, payload.footer_kind);
+                .run(customerId, branch.id, getISTDateTimeString(), payload.total_mrp, payload.amount_final, payload.amount_received, payload.amount_due, payload.payment_method, payload.referred_by, payload.notes, payload.patient_notes || null, payload.num_tests || payload.items.length, lab?.logo_path, user.id, acting_as_client_id || null, totalB2BCost, totalMotherCost, footerKind);
 
             const receiptId = receiptResult.lastInsertRowid;
             if (payload.estimate_id) {
